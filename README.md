@@ -35,7 +35,97 @@ workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--a
 workflow-cli validate <workflow.json>
 workflow-cli steps
 workflow-cli tui [--timeout <seconds>] [--allow-process]
+workflow-cli diagram new <diagram.drawio> <workflow-id> [--force]
+workflow-cli diagram library <library.xml> [--force]
+workflow-cli diagram edit <diagram.drawio> <library.xml> [--editor <executable>] [--force]
+workflow-cli diagram export <workflow.json> <diagram.drawio> [--force]
+workflow-cli diagram import <diagram.drawio> <workflow.json> [--force]
+workflow-cli diagram validate <diagram.drawio>
 ```
+
+### draw.io diagrams
+
+The CLI can generate a draw.io library from the annotated built-in step classes
+and Workflow Core's `If`, `While`, `Foreach`, `Sequence`, and `Delay` primitives
+and convert between Workflow Core JSON and a versioned `.drawio` convention.
+For example:
+
+```powershell
+workflow-cli diagram export examples\hello.json hello.drawio
+workflow-cli diagram library workflow-steps.xml
+workflow-cli diagram edit hello.drawio workflow-steps.xml --force
+# In draw.io, open the library, edit the diagram, and save it.
+workflow-cli diagram validate hello.drawio
+workflow-cli diagram import hello.drawio hello-from-diagram.json
+workflow-cli run hello-from-diagram.json --data examples\hello-data.json
+```
+
+For a new diagram, use `workflow-cli diagram new my-flow.drawio MyWorkflow`
+before `diagram edit`. The new diagram is incomplete until at least one step is
+added. `diagram edit` regenerates the library and starts the installed desktop
+application, searching PATH and common installation locations. Use
+`--editor <executable>` if it is not found. In draw.io, choose **File > Open
+Library from > Device** and select the generated XML library. draw.io desktop
+controls its own open libraries; the CLI does not change its settings, hide
+other libraries, or automatically open the library. Reuse the same library path
+and `--force` to regenerate it; the desktop editor may need the library reopened
+or a new window to pick up changes.
+
+All commands refuse to overwrite an existing output unless `--force` is given.
+Import and export also reject identical input and output paths. Conversion is
+local; no diagram or library is uploaded.
+
+Drag workflow steps from the library and connect them with draw.io connectors.
+Use **Edit Data** (Ctrl+M) to set properties. The workflow metadata shape must
+remain in the diagram; its `workflowProperties` is a JSON object containing
+workflow fields such as `Id` and `Version`. On a step:
+
+* `workflowType` is the assembly-qualified Workflow Core step type.
+* `workflowId` is optional: if omitted, the saved draw.io cell ID is used.
+  If supplied, it must be unique. Copying a shape with an explicit ID requires
+  changing the copy's ID.
+* `workflowInputs` and `workflowOutputs` are JSON objects with Workflow Core
+  expression bindings. `workflowInputMetadata` and `workflowOutputMetadata`
+  describe available properties; they are informational.
+* `workflowProperties` holds any other step-level JSON properties. Do not put
+  `Id`, `StepType`, `Inputs`, `Outputs`, `NextStepId`, `SelectNextStep`, or
+  `Do` there: these have dedicated metadata or connectors.
+* `workflowOrder` is a zero-based non-negative integer controlling array order
+  within a scope; the first top-level step is the workflow entry point. Set
+  unique order values explicitly. Shapes without it follow ordered shapes in
+  their saved cell order; position and labels do not determine execution.
+
+For example, on a Concat shape, set `workflowInputs` to
+`{"Left":"\"Hello\"","Separator":"\", \"","Right":"data[\"name\"]"}` and
+`workflowOutputs` to `{"greeting":"step.Result"}`. On a connected Log shape,
+set `workflowInputs` to `{"Message":"data[\"greeting\"]"}`. Expressions use
+the same rules as JSON workflows; shape labels and colors are display-only.
+
+An ordinary connector means `NextStepId`. For a conditional connector, use
+Edit Data to set `workflowKind` to `select` and `workflowCondition` to a JSON
+value containing the condition expression, for example
+`"data[\"status\"] == \"ready\""`. Set a unique `workflowOrder` on each
+conditional connector when their order matters. Multiple conditions can match.
+For nested `Do` branches, set the parent step's `workflowBranches` to the number
+of branches; each child must have `workflowParent` set to the parent's step ID,
+`workflowBranch` to the zero-based branch index, and a scope-specific
+`workflowOrder`. Diagram export adds these fields automatically.
+
+Other shapes can be annotations, but connectors touching a workflow step must
+connect to another workflow step. Unknown workflow kinds, missing targets,
+duplicate IDs, ambiguous next connectors, and invalid scopes fail explicitly.
+Import supports a single-page draw.io XML file, including compressed pages.
+Input and decompressed diagram sizes are bounded, and numbers that cannot be
+preserved exactly are rejected.
+`diagram validate` checks the diagram structure and loads the resulting
+definition through Workflow Core without running it. Loading compiles
+expressions; it is not a security sandbox.
+
+JSON → diagram → JSON preserves supported workflow fields, expressions, and
+array ordering, including nested branches and conditions. Diagram → JSON →
+diagram cannot preserve positions, styling, notes, or other visual details:
+keep the original `.drawio` file when those matter. The converter does not infer
+behavior from arbitrary flowcharts.
 
 ### Interactive TUI
 
@@ -88,7 +178,7 @@ bind inputs with `data["key"]` and outputs with `"key": "step.Property"`.
 An explicit Workflow Core `DataType` is respected when its type is available to
 the application. `examples\hello.json` demonstrates data passing, and
 `examples\file-roundtrip.json` demonstrates file I/O. Workflow Core's
-`WorkflowCore.Primitives.If`, `While`, `ForEach`, `Sequence`, `Delay`, and
+`WorkflowCore.Primitives.If`, `While`, `Foreach`, `Sequence`, `Delay`, and
 other engine primitives can be used with the upstream DSL.
 
 ## Included steps

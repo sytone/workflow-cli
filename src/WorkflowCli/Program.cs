@@ -26,6 +26,7 @@ namespace WorkflowCli
               workflow-cli validate <workflow.json>
               workflow-cli steps
               workflow-cli tui [--timeout <seconds>] [--allow-process]
+              workflow-cli diagram <new|library|edit|export|import|validate> ...
 
             Workflows are trusted code. See README.md before running them.
             """;
@@ -45,6 +46,8 @@ namespace WorkflowCli
 
             try
             {
+                if (args[0] == "diagram")
+                    return await DiagramCommand.RunAsync(args[1..]);
                 if (args[0] == "tui")
                 {
                     var tuiTimeout = 300;

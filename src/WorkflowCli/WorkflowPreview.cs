@@ -21,6 +21,7 @@ public static class WorkflowPreview
         ["If"] = "Run child steps when the condition is true.",
         ["While"] = "Repeat child steps while the condition is true.",
         ["ForEach"] = "Run child steps for each item.",
+        ["Foreach"] = "Run child steps for each item.",
         ["Sequence"] = "Run child branches.",
         ["Delay"] = "Wait before continuing."
     };

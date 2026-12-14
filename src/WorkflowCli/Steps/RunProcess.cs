@@ -4,14 +4,22 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Steps;
 
+[DiagramStep("Run process", "Run an external process; requires --allow-process.")]
 public sealed class RunProcess(RunSettings settings) : StepBodyAsync
 {
+    [DiagramInput("Executable file name or path.")]
     public string FileName { get; set; } = "";
+    [DiagramInput("Command-line arguments.")]
     public string Arguments { get; set; } = "";
+    [DiagramInput("Working directory; empty uses the current directory.")]
     public string WorkingDirectory { get; set; } = "";
+    [DiagramInput("Timeout in seconds, from 1 through 3600.")]
     public int TimeoutSeconds { get; set; } = 60;
+    [DiagramOutput("Process standard output.")]
     public string StandardOutput { get; private set; } = "";
+    [DiagramOutput("Process standard error.")]
     public string StandardError { get; private set; } = "";
+    [DiagramOutput("Process exit code.")]
     public int ExitCode { get; private set; }
 
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)

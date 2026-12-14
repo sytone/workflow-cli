@@ -6,16 +6,25 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Steps;
 
+[DiagramStep("HTTP request", "Send an HTTP request and read its response.")]
 public sealed class HttpRequest(RunSettings settings) : StepBodyAsync
 {
     private static readonly HttpClient Client = new();
+    [DiagramInput("Request URL.")]
     public string Url { get; set; } = "";
+    [DiagramInput("HTTP method; defaults to GET.")]
     public string Method { get; set; } = "GET";
+    [DiagramInput("Optional request body.")]
     public string Body { get; set; } = "";
+    [DiagramInput("Content type for a nonempty body.")]
     public string ContentType { get; set; } = "application/json";
+    [DiagramInput("Object containing string-valued request headers.")]
     public JObject Headers { get; set; } = new();
+    [DiagramInput("Timeout in seconds, from 1 through 3600.")]
     public int TimeoutSeconds { get; set; } = 30;
+    [DiagramOutput("HTTP response status code.")]
     public int StatusCode { get; private set; }
+    [DiagramOutput("Response body as text.")]
     public string Response { get; private set; } = "";
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
     {

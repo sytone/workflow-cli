@@ -5,10 +5,14 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Steps;
 
+[DiagramStep("Extract JSON value", "Select a value from JSON using a JSONPath expression.")]
 public sealed class JsonExtract : StepBody
 {
+    [DiagramInput("JSON text to parse.")]
     public string Json { get; set; } = "";
+    [DiagramInput("JSONPath selecting the value.")]
     public string Path { get; set; } = "";
+    [DiagramOutput("Selected value as text or compact JSON.")]
     public string Result { get; private set; } = "";
     public override ExecutionResult Run(IStepExecutionContext context)
     {
