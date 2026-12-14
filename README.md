@@ -16,6 +16,7 @@ dotnet run --project src\WorkflowCli -- validate examples\hello.json
 dotnet run --project src\WorkflowCli -- steps
 dotnet run --project src\WorkflowCli -- tui
 dotnet test tests\WorkflowCli.Tests
+node --test tests\package-version.test.mjs
 ```
 
 Or package and install the command as a .NET tool:
@@ -25,6 +26,18 @@ dotnet pack src\WorkflowCli -c Release -o artifacts
 dotnet tool install --global BotNexus.WorkflowCli --add-source .\artifacts
 workflow-cli run examples\hello.json --data examples\hello-data.json
 ```
+
+Each pack increments the patch version in `src\WorkflowCli\WorkflowCli.csproj`,
+including when a later packaging step fails. This modifies the working tree; keep
+the updated version when committing. To install a newer package after the tool is
+already installed, use `dotnet tool update --global BotNexus.WorkflowCli --add-source .\artifacts`.
+For an explicitly controlled version, pass
+`-p:AutoIncrementPackageVersion=false -p:Version=1.2.3 -p:PackageVersion=1.2.3`.
+This does not update the project's version; update it separately before returning
+to automatic increments. With `--no-build`, package and assembly versions may differ.
+Parallel packs of the same project are not supported.
+If a pack is interrupted and leaves `WorkflowCli.csproj.version.lock` behind,
+remove that lock only after confirming no pack is running for the project.
 
 To try a process step: `workflow-cli run examples\dotnet-version.json --allow-process`.
 Run `dotnet tool uninstall --global BotNexus.WorkflowCli` to uninstall.
@@ -63,8 +76,43 @@ The canvas displays steps, sequential and conditional connections, and nested
 `Do` branches. Select a step to edit bindings using catalog-driven controls or
 edit its full JSON; add steps from the catalog to the workflow or an existing
 branch. Existing cross-scope links are displayed, but creating or reconnecting
-them is disabled.
-Layout is retained during the session but not saved. To avoid silently
+them is disabled. New steps are brought into view; they are not automatically
+connected. To create a scope, select a branch-capable step, use **Add Do
+branch**, then add steps to the selected branch. A scope is a nested sequence
+controlled by its parent, not an independent set of data variables.
+
+Expand **Input and output data** to create or open a separate input JSON object,
+add fields, apply edits and download it. In a step's bindings, choose an input
+field or possible step output, and map each step output property to a
+destination data key. Input suggestions include the applied input object and
+outputs of connected predecessors in the same or enclosing scopes. A step's own
+outputs, disconnected steps, sibling branches, and outputs inside a completed
+branch are not inferred; enter an expression manually when appropriate. A
+suggested output is not guaranteed to exist: conditions may skip its producer,
+and cycles may reach it only on a later iteration.
+
+With the default data type, input fields and mapped step outputs share one
+workflow-wide dictionary. The final dictionary is the output JSON printed by
+`run`, not a separate output object. It includes the input fields and any
+updates made during execution. Map individual outputs to simple top-level keys;
+dotted destinations and names matching dictionary properties have different
+Workflow Core semantics. The editor warns about these and retains advanced
+expressions for manual editing. For an explicit custom `DataType`, dictionary
+shortcuts are disabled and its type-specific expressions must be entered
+manually. Input data is not embedded in the workflow JSON and the editor does
+not run it. Use both downloaded files, for example:
+
+```powershell
+workflow-cli validate workflow.edited.json
+workflow-cli run workflow.edited.json --data workflow-data.edited.json
+```
+
+The editor automatically arranges loaded workflows from top to bottom,
+including nested branches. Use **Auto layout** to rearrange after edits; it
+changes only visual positions. Drag nodes to adjust them, use the minimap to
+navigate, and use **Fit View** for an overview. Large workflows initially
+focus on the entry step at a readable zoom. Layout is retained during the
+session but not saved. To avoid silently
 changing data, the editor rejects duplicate JSON keys, numbers that JavaScript
 cannot preserve exactly, and other ambiguous or invalid structures. Newly added
 steps have only an ID and type until configured. Downloading does not validate
@@ -77,6 +125,37 @@ step metadata as the diagram library. Rebuilding the CLI automatically builds
 the editor; after changing frontend dependencies, run
 `npm ci --prefix react-flow-editor` first. The .NET tool includes the compiled
 editor and does not require Node.js at runtime.
+
+### Complete SDLC showcase
+
+[`examples\complex-workflow.json`](examples/complex-workflow.json) uses every
+catalog step: it fetches a local JSON manifest, checks and extracts data,
+conditionally approves it, runs parallel preparation branches, iterates over
+checks, completes a while loop, and writes, reads, and verifies a report. One
+parallel branch runs `dotnet --version`; the other uses a short delay. ForEach
+branches may log in any order.
+
+From the repository root, start a loopback-only server in one terminal (requires
+Python), then validate and run the workflow in another (requires the .NET SDK):
+
+```powershell
+# Terminal 1: leave running while the workflow executes.
+python -m http.server 8765 --bind 127.0.0.1 --directory examples
+
+# Terminal 2:
+workflow-cli validate examples\complex-workflow.json
+workflow-cli editor examples\complex-workflow.json
+workflow-cli run examples\complex-workflow.json --data examples\complex-data.json --allow-process --timeout 45
+```
+
+The editor command blocks until stopped, so run it separately or close it before
+running the workflow. Stop the HTTP server with Ctrl+C. To use another local
+server or port, change `inputUrl` in a copy of
+[`examples\complex-data.json`](examples/complex-data.json). The `outputFile`
+path is relative to the run's current directory and is **overwritten**; change it
+to a safe path before running. The expected report is
+`BotNexus SDLC Factory | READY | approved`. The `--allow-process` flag
+explicitly permits the process step; omit it and the workflow fails at that step.
 
 ### draw.io diagrams
 

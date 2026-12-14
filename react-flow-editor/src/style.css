@@ -26,6 +26,10 @@ main { flex: 1; min-height: 650px; display: grid; grid-template-columns: 260px m
 input, select, textarea { display: block; width: 100%; padding: 8px; border: 1px solid #aebdd0; border-radius: 4px; background: white; color: #172436; margin-top: 5px; }
 textarea { min-height: 280px; flex: 1; resize: vertical; font: 12px/1.5 ui-monospace, Consolas, monospace; tab-size: 2; }
 .panel button { margin: 5px 4px 5px 0; }
+.data-editor summary { cursor: pointer; font-weight: 700; }
+.data-editor .row { flex-wrap: wrap; }
+.data-editor textarea { min-height: 150px; }
+.data-editor .error, .binding-field .error { color: #8d1515; }
 .bindings { border-bottom: 1px solid #d5deea; padding-bottom: 12px; }
 .bindings h3, .bindings h4 { margin: 12px 0 6px; }
 .binding-field { padding: 8px; margin: 8px 0; background: #f3f6fa; border-radius: 4px; }
@@ -33,9 +37,16 @@ textarea { min-height: 280px; flex: 1; resize: vertical; font: 12px/1.5 ui-monos
 .check input { width: auto; margin: 0; }
 .danger { color: #a02222; border-color: #dfabab; }
 hr { border: 0; border-top: 1px solid #d5deea; margin: 20px 0; }
-.canvas { position: relative; min-height: 550px; background: #f7faff; }
+.canvas { position: sticky; top: 0; align-self: start; height: max(550px, calc(100vh - 160px)); min-height: 550px; background: #f7faff; }
+.auto-layout { position: absolute; z-index: 5; top: 12px; right: 12px; }
+.canvas .react-flow__minimap { width: 140px; height: 100px; }
 .canvas-empty { position: absolute; top: 20px; left: 20px; padding: 10px; background: #fff; pointer-events: none; }
-.react-flow__node { font-size: 12px; }
+.workflow-step { width: 200px; min-height: 78px; padding: 10px 12px; border: 1px solid #91a9c5; border-radius: 8px; background: white; box-shadow: 0 2px 6px #17345b20; text-align: left; overflow-wrap: anywhere; }
+.react-flow__node.selected .workflow-step, .react-flow__node:focus-visible .workflow-step { border-color: #2563b4; box-shadow: 0 0 0 3px #8bb9f0; }
+.workflow-step-type { display: flex; align-items: center; gap: 7px; color: #435d79; font-size: 11px; font-weight: 600; }
+.workflow-step-icon { display: inline-grid; flex: 0 0 23px; width: 23px; height: 23px; place-items: center; border-radius: 5px; background: #dceafa; color: #194f8d; font-weight: 800; }
+.workflow-step-id { margin-top: 7px; color: #172436; font-weight: 700; font-size: 14px; }
+.workflow-step-name { margin-top: 3px; font-weight: 700; color: #435d79; font-size: 12px; }
 .react-flow__edge-text { font-size: 11px; }
 footer { background: #e6edf6; padding: 12px 20px; }
 .loading { padding: 30px; }
@@ -47,5 +58,5 @@ footer { background: #e6edf6; padding: 12px 20px; }
 @media (max-width: 650px) {
   header { align-items: flex-start; flex-direction: column; }
   main { display: flex; flex-direction: column; }
-  .canvas { height: 500px; min-height: 500px; }
+  .canvas { position: relative; height: 500px; min-height: 500px; }
 }

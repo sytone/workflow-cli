@@ -46,6 +46,8 @@ public sealed class EditorCommand : ICliCommand
 
         var catalog = JsonSerializer.Serialize(new
         {
+            dataProperties = typeof(WorkflowData).GetProperties().Select(property => property.Name)
+                .Order(StringComparer.Ordinal),
             steps = StepCatalog.Steps.Select(item => new
             {
                 type = $"{item.Type.FullName}, {item.Type.Assembly.GetName().Name}",

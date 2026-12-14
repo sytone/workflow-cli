@@ -76,6 +76,10 @@ public sealed class CliTests
             using var client = new HttpClient { BaseAddress = address };
             using var catalog = JsonDocument.Parse(await client.GetStringAsync("api/catalog", timeout.Token));
             var entries = catalog.RootElement.GetProperty("steps").EnumerateArray().ToArray();
+            Assert.Equal(
+                typeof(WorkflowData).GetProperties().Select(property => property.Name).Order(StringComparer.Ordinal),
+                catalog.RootElement.GetProperty("dataProperties").EnumerateArray()
+                    .Select(property => property.GetString()!).Order(StringComparer.Ordinal));
             var shapes = JArray.Parse(XElement.Parse(DiagramLibrary.Generate()).Value)
                 .Select(entry => XDocument.Parse((string)entry["xml"]!).Descendants("object").Single())
                 .ToArray();
@@ -232,6 +236,63 @@ public sealed class CliTests
         Assert.True(result.ExitCode == 0, result.Error);
         using var data = JsonDocument.Parse(result.Output);
         Assert.False(string.IsNullOrWhiteSpace(data.RootElement.GetProperty("version").GetString()));
+    }
+
+    /// <summary>Runs the showcase against local fixtures and checks that every catalog step is represented.</summary>
+    [Fact]
+    public async Task RunsComplexShowcaseWithAllCatalogSteps()
+    {
+        var workflow = JObject.Parse(await File.ReadAllTextAsync(Example("complex-workflow.json")));
+        var usedTypes = workflow.Descendants().OfType<JProperty>()
+            .Where(property => property.Name == "StepType")
+            .Select(property => (string)property.Value!).ToHashSet(StringComparer.Ordinal);
+        var catalogTypes = JArray.Parse(XElement.Parse(DiagramLibrary.Generate()).Value)
+            .Select(entry => (string)XDocument.Parse((string)entry["xml"]!)
+                .Descendants("object").Single().Attribute("workflowType")!);
+        Assert.All(catalogTypes, type => Assert.Contains(type, usedTypes));
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var directory = Path.Combine(Path.GetTempPath(), $"workflow-cli-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var input = JObject.Parse(await File.ReadAllTextAsync(Example("complex-data.json")));
+            var reportPath = Path.Combine(directory, "report.txt");
+            input["inputUrl"] = $"http://127.0.0.1:{port}/complex-source.json";
+            input["outputFile"] = reportPath;
+            var inputPath = Path.Combine(directory, "data.json");
+            await File.WriteAllTextAsync(inputPath, input.ToString());
+            var run = Run("run", Example("complex-workflow.json"), "--data", inputPath, "--allow-process", "--timeout", "25");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var accept = listener.AcceptTcpClientAsync(timeout.Token).AsTask();
+            if (await Task.WhenAny(run, accept) == run)
+                Assert.Fail($"CLI exited before requesting the manifest: {(await run).Error}");
+            using var client = await accept;
+            var stream = client.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            Assert.StartsWith("GET /complex-source.json ", await reader.ReadLineAsync(timeout.Token));
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(timeout.Token))) { }
+            var body = await File.ReadAllBytesAsync(Example("complex-source.json"), timeout.Token);
+            await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n"), timeout.Token);
+            await stream.WriteAsync(body, timeout.Token);
+            var result = await run;
+            Assert.True(result.ExitCode == 0, result.Error);
+            using var data = JsonDocument.Parse(result.Output);
+            Assert.Equal(200, data.RootElement.GetProperty("httpStatus").GetInt32());
+            Assert.Equal(0, data.RootElement.GetProperty("sdkExitCode").GetInt32());
+            Assert.False(string.IsNullOrWhiteSpace(data.RootElement.GetProperty("sdkVersion").GetString()));
+            Assert.Equal("approved", data.RootElement.GetProperty("approval").GetString());
+            Assert.Equal("complete", data.RootElement.GetProperty("pendingCheck").GetString());
+            Assert.Equal("BotNexus SDLC Factory | READY | approved", await File.ReadAllTextAsync(reportPath));
+            Assert.Equal(await File.ReadAllTextAsync(reportPath), data.RootElement.GetProperty("readReport").GetString());
+            Assert.Contains("Manifest is ready", result.Error);
+            var logLines = result.Error.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+            foreach (var message in new[] { "Parallel preparation completed", "Build", "Test", "Package", "Pending check completed" })
+                Assert.Single(logLines, line => line == message);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     /// <summary>Exercises JSON extraction and nested conditional execution together with data bindings.</summary>

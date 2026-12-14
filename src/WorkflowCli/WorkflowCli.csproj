@@ -8,7 +8,7 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>workflow-cli</ToolCommandName>
     <PackageId>BotNexus.WorkflowCli</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.1.2</Version>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
@@ -18,6 +18,19 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.0" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
+
+  <!-- Reserve a new package version before NuGet calculates pack outputs or builds the tool. -->
+  <Target Name="IncrementWorkflowPackageVersion" BeforeTargets="_IntermediatePack" Condition="'$(AutoIncrementPackageVersion)' != 'false'">
+    <Exec Command="node &quot;$(MSBuildProjectDirectory)\increment-version.mjs&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;$(Version)&quot; &quot;$(PackageVersion)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_NextWorkflowPackageVersion" />
+    </Exec>
+    <PropertyGroup>
+      <Version>$(_NextWorkflowPackageVersion)</Version>
+      <PackageVersion>$(_NextWorkflowPackageVersion)</PackageVersion>
+    </PropertyGroup>
+    <Error Condition="'$(Version)' != '$(_NextWorkflowPackageVersion)' or '$(PackageVersion)' != '$(_NextWorkflowPackageVersion)'"
+           Text="A global Version or PackageVersion cannot be incremented. Set AutoIncrementPackageVersion=false to pack an explicitly supplied version." />
+  </Target>
 
   <Target Name="BuildVisualEditor" BeforeTargets="AssignTargetPaths">
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\..\react-flow-editor" Command="npm run build" />

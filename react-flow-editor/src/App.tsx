@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Background, Controls, ReactFlow, useNodesState, type Connection, type Edge, type Node } from '@xyflow/react';
+import { Background, Controls, MiniMap, ReactFlow, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { addLink, addStep, changeLink, getStep, inspectWorkflow, mutate, parseJson, removeStep, replaceStep, type JsonObject, type Link } from './model';
 import { applyBindings, createBindingDraft, type BindingDraft } from './bindings';
-import { reconcileNodes } from './layout';
+import { autoLayout, findBranchScope, focusableNode, reconcileNodes, scopeLabel } from './layout';
+import WorkflowStepNode from './WorkflowStepNode';
+import DataEditor from './DataEditor';
+import { availableDataKeys, dataExpression, safeOutputKey, usesDictionaryData } from './data';
+
+const nodeTypes = { workflowStep: WorkflowStepNode };
 
 /** Metadata is supplied by the CLI, not duplicated in the frontend. */
 interface CatalogStep {
@@ -68,6 +73,9 @@ export default function App() {
   const [fileName, setFileName] = useState('workflow.json');
   const [modified, setModified] = useState(false);
   const [catalog, setCatalog] = useState<CatalogStep[]>([]);
+  const [dataProperties, setDataProperties] = useState<string[] | null>(null);
+  const [inputData, setInputData] = useState<JsonObject>({});
+  const [dataUnsaved, setDataUnsaved] = useState(false);
   const [loading, setLoading] = useState(true);
   const [catalogStatus, setCatalogStatus] = useState('Loading step catalog…');
   const [selection, setSelection] = useState<Selection>({ kind: 'workflow' });
@@ -83,21 +91,32 @@ export default function App() {
   const [target, setTarget] = useState('');
   const [expression, setExpression] = useState('"true"');
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [flow, setFlow] = useState<ReactFlowInstance | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<string | null>(null);
+  const [layoutOnLoad, setLayoutOnLoad] = useState(false);
+  const [pendingMeasuredLayout, setPendingMeasuredLayout] = useState(false);
+  const [pendingLayoutView, setPendingLayoutView] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const canvasRef = useRef<HTMLElement>(null);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
   const graph = useMemo(() => inspectWorkflow(workflow), [workflow]);
+  const dictionaryData = usesDictionaryData(workflow);
+  const dataKeys = useMemo(() => availableDataKeys(inputData, graph, dataProperties ?? []), [inputData, graph, dataProperties]);
   const dirty = draft !== originalDraft;
   const bindingsDirty = bindingDraft !== null && JSON.stringify(bindingDraft) !== JSON.stringify(bindingBase);
   const selectedStep = selection.kind === 'step' ? graph.steps.find(s => s.id === selection.id) : undefined;
+  const inputKeys = useMemo(() => selectedStep ? availableDataKeys(inputData, graph, dataProperties ?? [], selectedStep.id) : [], [inputData, graph, dataProperties, selectedStep]);
   const stepMetadata = catalog.find(item => item.type === selectedStep?.step.StepType);
   const selectedLink = selection.kind === 'link' ? graph.links.find(l => linkId(l) === linkId(selection.link)) : undefined;
   const graphRef = useRef(graph);
   graphRef.current = graph;
   useEffect(() => {
     /** Ask the browser to warn before leaving with applied or unapplied edits. */
-    const warn = (event: BeforeUnloadEvent) => { if (modified || dirty || bindingsDirty) event.preventDefault(); };
+    const warn = (event: BeforeUnloadEvent) => { if (modified || dirty || bindingsDirty || dataUnsaved) event.preventDefault(); };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [modified, dirty, bindingsDirty]);
+  }, [modified, dirty, bindingsDirty, dataUnsaved]);
 
   /** Network access is restricted to the two relative, read-only host endpoints. */
   useEffect(() => {
@@ -110,9 +129,11 @@ export default function App() {
         const payload = parseJson(await response.text()) as {
           /** Catalog entries supplied by the CLI, if present. */
           steps?: CatalogStep[];
+          /** Reflected properties that conflict with output dictionary keys. */
+          dataProperties?: unknown;
         };
-        if (!Array.isArray(payload?.steps) || payload.steps.some(s => !s || typeof s.type !== 'string' || typeof s.label !== 'string' || typeof s.description !== 'string' || typeof s.supportsBranches !== 'boolean')) throw new Error('Invalid catalog response.');
-        if (active) { setCatalog(payload.steps); setSelectedType(payload.steps[0]?.type ?? ''); setCatalogStatus(payload.steps.length ? '' : 'The CLI catalog is empty.'); }
+        if (!Array.isArray(payload?.steps) || payload.steps.some(s => !s || typeof s.type !== 'string' || typeof s.label !== 'string' || typeof s.description !== 'string' || typeof s.supportsBranches !== 'boolean') || !Array.isArray(payload.dataProperties) || payload.dataProperties.some(name => typeof name !== 'string')) throw new Error('Invalid catalog response.');
+        if (active) { setCatalog(payload.steps); setDataProperties(payload.dataProperties); setSelectedType(payload.steps[0]?.type ?? ''); setCatalogStatus(payload.steps.length ? '' : 'The CLI catalog is empty.'); }
       } catch (e) { if (active) setCatalogStatus(`Catalog unavailable: ${message(e)}. You can still edit existing JSON.`); }
       try {
         const response = await fetch('api/workflow', { signal: AbortSignal.timeout(8000) });
@@ -127,7 +148,7 @@ export default function App() {
         if (payload.workflowJson !== null) {
           const parsed = parseJson(payload.workflowJson as string);
           inspectWorkflow(parsed);
-          if (active) { setWorkflow(parsed as JsonObject); setFileName(typeof payload.fileName === 'string' ? payload.fileName : 'workflow.json'); setNotice('Loaded the workflow supplied by the CLI.'); }
+          if (active) { setLayoutOnLoad(true); setWorkflow(parsed as JsonObject); setFileName(typeof payload.fileName === 'string' ? payload.fileName : 'workflow.json'); setNotice('Loaded the workflow supplied by the CLI.'); }
         }
       } catch (e) { if (active) setError(`Host workflow not loaded: ${message(e)}. Open a JSON file instead.`); }
       if (active) setLoading(false);
@@ -136,11 +157,59 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
-  /** Refresh labels without replacing positions of surviving nodes. */
+  /** Arrange loaded workflows once, preserving manual positions for later edits. */
   useEffect(() => {
     if (loading) return;
-    setNodes(previous => reconcileNodes(graph, previous));
-  }, [graph, loading, setNodes]);
+    const next = reconcileNodes(graph, nodesRef.current, new Map(catalog.map(item => [item.type, item.label])));
+    if (layoutOnLoad) {
+      try { setNodes(autoLayout(graph, next)); setPendingMeasuredLayout(next.length > 0); setPendingLayoutView(false); }
+      catch (e) { setNodes(next); setPendingMeasuredLayout(false); setPendingLayoutView(false); setError(`Automatic layout failed: ${message(e)}`); }
+      setLayoutOnLoad(false);
+    } else setNodes(next);
+  }, [graph, catalog, loading, layoutOnLoad, setNodes]);
+  /** Reflow once after measurement so unusually long node labels cannot overlap. */
+  useEffect(() => {
+    if (!pendingMeasuredLayout || nodes.length !== graph.steps.length || !nodes.every(node => (node.measured?.width ?? 0) > 0 && (node.measured?.height ?? 0) > 0)) return;
+    try { setNodes(autoLayout(graph, nodes)); setPendingLayoutView(nodes.length > 0); }
+    catch (e) { setPendingLayoutView(false); setError(`Automatic layout failed: ${message(e)}`); }
+    setPendingMeasuredLayout(false);
+  }, [graph, nodes, pendingMeasuredLayout, setNodes]);
+  /** Keep large layouts readable at the entry; small ones fit entirely in view. */
+  useEffect(() => {
+    if (!pendingLayoutView || !flow || !canvasRef.current || nodes.length !== graph.steps.length || !nodes.every(node => (node.measured?.width ?? 0) > 0 && (node.measured?.height ?? 0) > 0)) return;
+    const entryId = graph.steps.find(step => step.scope === 'root')?.id;
+    const entry = nodes.find(node => node.id === entryId);
+    if (!entry) { setPendingLayoutView(false); return; }
+    const canvas = canvasRef.current.getBoundingClientRect();
+    const left = Math.min(...nodes.map(node => node.position.x));
+    const top = Math.min(...nodes.map(node => node.position.y));
+    const right = Math.max(...nodes.map(node => node.position.x + (node.measured?.width ?? 200)));
+    const bottom = Math.max(...nodes.map(node => node.position.y + (node.measured?.height ?? 100)));
+    const fitScale = Math.min((canvas.width - 80) / (right - left), (canvas.height - 80) / (bottom - top));
+    const frame = requestAnimationFrame(() => {
+      if (fitScale >= 0.65) void flow.fitView({ padding: 0.15, maxZoom: 1, duration: 250 });
+      else {
+        const zoom = 0.8;
+        void flow.setCenter(entry.position.x + (entry.measured?.width ?? 200) / 2,
+          entry.position.y + (canvas.height / 2 - 40) / zoom, { zoom, duration: 250 });
+      }
+      setPendingLayoutView(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [flow, graph, nodes, pendingLayoutView]);
+  /** Focus only after React Flow has measured the successfully inserted node. */
+  useEffect(() => {
+    if (pendingFocus && !graph.steps.some(step => step.id === pendingFocus)) { setPendingFocus(null); return; }
+    if (!flow || !focusableNode(nodes, pendingFocus)) return;
+    const id = pendingFocus!;
+    const frame = requestAnimationFrame(() => {
+      setNodes(previous => previous.map(node => ({ ...node, selected: node.id === id })));
+      canvasRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      void flow.fitView({ nodes: [{ id }], padding: 0.5, maxZoom: 1.2, duration: 250 });
+      setPendingFocus(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [flow, graph, nodes, pendingFocus, setNodes]);
   useEffect(() => {
     let value: unknown;
     if (selection.kind === 'step' && selectedStep) value = selectedStep.step;
@@ -225,7 +294,7 @@ export default function App() {
     try {
       const parsed = parseJson(await file.text());
       inspectWorkflow(parsed);
-      setNodes([]); setWorkflow(parsed as JsonObject); setModified(false); setFileName(file.name); setSelection({ kind: 'workflow' }); setScopeKey('root'); setError(''); setNotice(`Opened ${file.name}. The original file is untouched.`);
+      setNodes([]); setPendingFocus(null); setLayoutOnLoad(true); setWorkflow(parsed as JsonObject); setModified(false); setFileName(file.name); setSelection({ kind: 'workflow' }); setScopeKey('root'); setError(''); setNotice(`Opened ${file.name}. The original file is untouched.`);
     } catch (e) { setError(`Could not open ${file.name}: ${message(e)}`); }
   };
   /** Request a browser download without writing to the original source file. */
@@ -240,6 +309,11 @@ export default function App() {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       setError(''); setNotice('Download requested; check your browser downloads. Your original was not changed.');
     } catch (e) { setError(message(e)); }
+  };
+  /** Reset only visual positions, leaving workflow data and unapplied drafts untouched. */
+  const arrange = () => {
+    try { setNodes(autoLayout(graph, nodes)); setPendingFocus(null); setPendingLayoutView(true); setError(''); }
+    catch (e) { setError(`Automatic layout failed: ${message(e)}`); }
   };
   const paletteItem = catalog.find(s => s.type === selectedType);
   const canBranch = selectedStep && catalog.find(s => s.type === selectedStep.step.StepType)?.supportsBranches;
@@ -263,15 +337,22 @@ export default function App() {
     <main>
       <aside className="panel palette">
         <h2>Add a step</h2>
-        <label>Scope<select value={scopes.some(s => s.key === scopeKey) ? scopeKey : 'root'} onChange={e => setScopeKey(e.target.value)}>{scopes.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}</select></label>
+        <label>Where to add<select value={scopes.some(s => s.key === scopeKey) ? scopeKey : 'root'} onChange={e => setScopeKey(e.target.value)}>{scopes.map(s => <option key={s.key} value={s.key}>{scopeLabel(graph, s)}</option>)}</select></label>
+        <p>Choose the workflow root or an existing Do branch. To create a branch, select a branch-capable step on the canvas and use “Add Do branch” in its details. Branches are nested step sequences, not separate data variables; the parent step controls their execution. Steps are not connected automatically.</p>
         <label>Step type<select value={selectedType} onChange={e => setSelectedType(e.target.value)}>{catalog.map(s => <option key={s.type} value={s.type}>{s.label}</option>)}</select></label>
         {paletteItem && <p>{paletteItem.description}<br /><small>{paletteItem.type}</small></p>}
         <label>New step ID<input value={stepId} onChange={e => setStepId(e.target.value)} placeholder="Unique step ID" /></label>
         <button disabled={!paletteItem || !stepId.trim()} onClick={() => {
           const scope = scopes.find(s => s.key === scopeKey) ?? scopes[0];
           if (!paletteItem) return;
-          perform(() => addStep(workflow, scope, { Id: stepId, StepType: paletteItem.type }));
-        }}>Add to scope</button>
+          if (perform(() => addStep(workflow, scope, { Id: stepId, StepType: paletteItem.type }))) {
+            setSelection({ kind: 'step', id: stepId });
+            setNodes(previous => previous.map(node => ({ ...node, selected: false })));
+            setPendingFocus(stepId);
+          }
+        }}>Add step</button>
+        <hr />
+        <DataEditor onDataChange={setInputData} onUnsavedChange={setDataUnsaved} dictionaryData={dictionaryData} />
         <hr />
         <h2>Connections</h2>
         <p>Drag between handles to add a NextStepId. Select an edge to reconnect or remove it. Conditional connections can be added below.</p>
@@ -280,13 +361,14 @@ export default function App() {
         <label>Condition value (JSON)<input value={expression} onChange={e => setExpression(e.target.value)} /></label>
         <button disabled={!selectedStep || !target} onClick={() => selectedStep && perform(() => addLink(workflow, selectedStep.id, target, 'select', parseJson(expression)))}>Add conditional link</button>
       </aside>
-      <section className="canvas" aria-label="Workflow diagram">
-        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onConnect={connect}
+      <section ref={canvasRef} className="canvas" aria-label="Workflow diagram">
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={setFlow} onNodesChange={onNodesChange} onConnect={connect}
           onNodeClick={(_, node) => choose({ kind: 'step', id: node.id })}
           onEdgeClick={(_, edge) => { const link = graphRef.current.links.find(l => linkId(l) === edge.id); if (link) choose({ kind: 'link', link }); }}
-          onPaneClick={() => choose({ kind: 'workflow' })} deleteKeyCode={null} fitView>
-          <Background /><Controls />
+          onPaneClick={() => choose({ kind: 'workflow' })} deleteKeyCode={null} minZoom={0.1}>
+          <Background /><Controls /><MiniMap pannable zoomable />
         </ReactFlow>
+        <button className="auto-layout" onClick={arrange} disabled={!nodes.length}>Auto layout</button>
         {!graph.steps.length && <div className="canvas-empty">Add a step or open a workflow to begin.</div>}
       </section>
       <aside className="panel details">
@@ -304,6 +386,7 @@ export default function App() {
               <p>Expressions are text; other values are edited as JSON. Unknown input bindings stay unchanged.</p>
               {!stepMetadata && <p>Catalog metadata is unavailable for this step type. Edit inputs in JSON; existing outputs are still listed below.</p>}
               <h4>Inputs</h4>
+              {dictionaryData && <p>Choose initial data or an output from a connected preceding step. Conditional paths and loops may skip a producer or reach it only on a later iteration, so outputs are not guaranteed to exist. Other expressions can be entered manually.</p>}
               {!bindingDraft.inputsAvailable ? <p>Inputs is not an object. Edit this section in JSON to preserve its content.</p> :
                 bindingDraft.inputs.length === 0 ? <p>No catalog inputs are available.</p> :
                   bindingDraft.inputs.map((field, index) => {
@@ -311,21 +394,32 @@ export default function App() {
                     return <div className="binding-field" key={field.name}>
                       <label className="check"><input type="checkbox" checked={field.enabled} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, enabled: e.target.checked } : item) })} /> Set {field.name}</label>
                       {field.description && <p>{field.description}</p>}
+                      {dictionaryData && dataProperties && <label>Use shared data for {field.name}<select value="" disabled={dirty || !inputKeys.length} onChange={e => {
+                        if (!e.target.value) return;
+                        setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, enabled: true, value: JSON.stringify(dataExpression(e.target.value)) } : item) });
+                      }}><option value="">Choose a field…</option>{inputKeys.map(item => <option key={item.key} value={item.key}>{item.key} ({item.sources.join(', ')})</option>)}</select></label>}
                       <label>{field.name} {display.expression ? 'expression' : 'JSON value'}<input value={display.text} disabled={dirty || !field.enabled} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
                     </div>;
                   })}
               <h4>Outputs</h4>
               <p>Output keys are destination data keys; expressions specify what to write, such as <code>step.Result</code>.</p>
+              {dictionaryData && <p>Use a simple data field name. Dotted paths and names matching dictionary properties are not ordinary output keys. The final shared data object is the workflow output.</p>}
               {record(stepMetadata?.outputs) && Object.entries(stepMetadata.outputs).map(([name, description]) => <p key={name}><strong>{name}</strong>: {typeof description === 'string' ? description : ''}</p>)}
               {!bindingDraft.outputsAvailable ? <p>Outputs is not an object. Edit this section in JSON to preserve its content.</p> : <>
                 {bindingDraft.outputs.map((field, index) => {
                   const display = bindingText(field.value);
                   return <div className="binding-field" key={index}>
-                    <label>Output {index + 1} destination data key<input value={field.key} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, key: e.target.value } : item) })} /></label>
+                    <label>Output {index + 1} destination data key<input list="output-data-fields" value={field.key} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, key: e.target.value } : item) })} /></label>
+                    {dictionaryData && dataProperties && field.key && !safeOutputKey(field.key, dataProperties) && <p className="error">This destination is not a simple dictionary key or conflicts with a data property. Edit it only if you intend advanced Workflow Core mapping.</p>}
+                    {record(stepMetadata?.outputs) && Object.keys(stepMetadata.outputs).length > 0 && <label>Use step output for output {index + 1}<select value="" disabled={dirty} onChange={e => {
+                      if (!e.target.value) return;
+                      setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, value: JSON.stringify(`step.${e.target.value}`) } : item) });
+                    }}><option value="">Choose a step property…</option>{Object.entries(stepMetadata.outputs).filter(([name]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)).map(([name, description]) => <option key={name} value={name}>{name}{typeof description === 'string' && description ? ` — ${description}` : ''}</option>)}</select></label>}
                     <label>Output {index + 1} {display.expression ? 'expression' : 'JSON value'}<input value={display.text} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
                     <button disabled={dirty} onClick={() => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.filter((_, i) => i !== index) })}>Remove output {index + 1}</button>
                   </div>;
                 })}
+                {dictionaryData && dataProperties && <datalist id="output-data-fields">{dataKeys.filter(item => safeOutputKey(item.key, dataProperties)).map(item => <option key={item.key} value={item.key} />)}</datalist>}
                 <button disabled={dirty} onClick={() => setBindingDraft({ ...bindingDraft, outputs: [...bindingDraft.outputs, { key: '', value: '""' }] })}>Add output binding</button>
               </>}
               {dirty && <p>Apply or discard the JSON draft to edit bindings.</p>}
@@ -338,8 +432,20 @@ export default function App() {
           <textarea id="json-editor" spellCheck={false} value={draft} disabled={bindingsDirty} onChange={e => setDraft(e.target.value)} />
           <div className="row"><button onClick={applyDraft} disabled={!dirty || bindingsDirty}>Apply JSON</button><button onClick={() => setDraft(originalDraft)} disabled={!dirty}>Discard draft</button></div>
           {selectedStep && <>
-            <p>Scope: {selectedStep.scope}. The first step in each scope is its entry; deleting or reordering it changes execution.</p>
-            <button disabled={!canBranch} title={!canBranch ? 'Only catalog steps marked as branch-capable can add a Do branch.' : ''} onClick={() => perform(() => mutate(workflow, copy => { const step = getStep(copy, selectedStep.path); if (!('Do' in step)) step.Do = []; (step.Do as unknown[][]).push([]); }))}>Add empty Do branch</button>
+            <p>Location: {scopeLabel(graph, scopes.find(scope => scope.key === selectedStep.scope)!)}. The first step in the root or each Do branch is its entry; deleting or reordering it changes execution.</p>
+            <p>{canBranch ? 'Create a nested Do branch, then add its first step using “Where to add”.' : 'Only branch-capable step types can create a Do branch.'}</p>
+            <button disabled={!canBranch} onClick={() => {
+              let branchKey: string | undefined;
+              if (perform(() => {
+                const next = mutate(workflow, copy => { const step = getStep(copy, selectedStep.path); if (!('Do' in step)) step.Do = []; (step.Do as unknown[][]).push([]); });
+                const branchCount = (getStep(next, selectedStep.path).Do as unknown[][]).length;
+                branchKey = findBranchScope(inspectWorkflow(next), selectedStep.path, branchCount - 1)?.key;
+                return next;
+              }) && branchKey) {
+                setScopeKey(branchKey);
+                setNotice('Empty Do branch created and selected in “Where to add”. Add its first step to define its entry.');
+              }
+            }}>Add Do branch</button>
             <button className="danger" onClick={() => {
               if (!window.confirm(`Delete ${selectedStep.id}? The first step in a scope is its entry point.`)) return;
               if (!guard()) return;
