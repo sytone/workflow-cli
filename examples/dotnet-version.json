@@ -1,0 +1,22 @@
+{
+  "Id": "DotnetVersion",
+  "Version": 1,
+  "Steps": [
+    {
+      "Id": "CheckSdk",
+      "StepType": "WorkflowCli.Steps.RunProcess, WorkflowCli",
+      "Inputs": {
+        "FileName": "\"dotnet\"",
+        "Arguments": "\"--version\"",
+        "TimeoutSeconds": "20"
+      },
+      "Outputs": { "version": "step.StandardOutput" },
+      "NextStepId": "LogVersion"
+    },
+    {
+      "Id": "LogVersion",
+      "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+      "Inputs": { "Message": "data[\"version\"]" }
+    }
+  ]
+}

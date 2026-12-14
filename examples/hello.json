@@ -1,0 +1,22 @@
+{
+  "Id": "HelloPrototype",
+  "Version": 1,
+  "Steps": [
+    {
+      "Id": "Greet",
+      "StepType": "WorkflowCli.Steps.Concat, WorkflowCli",
+      "Inputs": {
+        "Left": "\"Hello\"",
+        "Separator": "\", \"",
+        "Right": "data[\"name\"]"
+      },
+      "Outputs": { "greeting": "step.Result" },
+      "NextStepId": "Print"
+    },
+    {
+      "Id": "Print",
+      "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+      "Inputs": { "Message": "data[\"greeting\"]" }
+    }
+  ]
+}
