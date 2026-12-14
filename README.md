@@ -138,7 +138,8 @@ Run `workflow-cli tui` in an interactive terminal. Enter or browse for a
 workflow JSON and, optionally, one data JSON file. Select **Load** to inspect
 the workflow's steps, links, input/output expressions, nested branches, and
 full definition. Scroll the inspection pane for details; the displayed step
-list is not a guarantee of execution order. Select **Run** to validate and run
+list is not a guarantee of execution order. Step descriptions come from the
+same metadata used by the draw.io library. Select **Run** to validate and run
 the files with the normal CLI runner. Results and logs appear in the lower
 pane when execution finishes. **Cancel** stops the current run. Use Tab to move
 between controls and Esc to exit. Clear the data path to run without data.

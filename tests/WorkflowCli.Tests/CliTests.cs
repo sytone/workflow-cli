@@ -3,6 +3,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
+using Newtonsoft.Json.Linq;
 using WorkflowCli;
 using WorkflowCli.Commands;
 
@@ -49,6 +51,66 @@ public sealed class CliTests
         foreach (var command in commands.Where(command => command.Usage is not null))
             Assert.Contains(command.Usage!, result.Output);
         Assert.Equal(result.Output, (await Run("help", "ignored")).Output);
+    }
+
+    /// <summary>Verifies the editor serves the current catalog and requested workflow only at its private local URL.</summary>
+    [Fact]
+    public async Task EditorServesReflectedStepsAndWorkflow()
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        start.ArgumentList.Add(typeof(WorkflowData).Assembly.Location);
+        foreach (var argument in new[] { "editor", Example("hello.json"), "--no-browser" })
+            start.ArgumentList.Add(argument);
+        using var process = Process.Start(start)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        try
+        {
+            var line = await process.StandardOutput.ReadLineAsync(timeout.Token);
+            Assert.StartsWith("Editor: http://127.0.0.1:", line);
+            var address = new Uri(line!["Editor: ".Length..]);
+            using var client = new HttpClient { BaseAddress = address };
+            using var catalog = JsonDocument.Parse(await client.GetStringAsync("api/catalog", timeout.Token));
+            var entries = catalog.RootElement.GetProperty("steps").EnumerateArray().ToArray();
+            var shapes = JArray.Parse(XElement.Parse(DiagramLibrary.Generate()).Value)
+                .Select(entry => XDocument.Parse((string)entry["xml"]!).Descendants("object").Single())
+                .ToArray();
+            Assert.Equal(shapes.Length, entries.Length);
+            foreach (var shape in shapes)
+            {
+                var type = (string)shape.Attribute("workflowType")!;
+                var entry = Assert.Single(entries, item => item.GetProperty("type").GetString() == type);
+                Assert.Equal((string?)shape.Attribute("workflowDescription"), entry.GetProperty("description").GetString());
+                Assert.True(JToken.DeepEquals(
+                    JObject.Parse((string)shape.Attribute("workflowInputMetadata")!),
+                    JObject.Parse(entry.GetProperty("inputs").GetRawText())));
+            }
+            using var workflow = JsonDocument.Parse(await client.GetStringAsync("api/workflow", timeout.Token));
+            Assert.Equal("HelloPrototype", workflow.RootElement.GetProperty("workflow").GetProperty("Id").GetString());
+            Assert.Equal("hello.json", workflow.RootElement.GetProperty("fileName").GetString());
+            Assert.Contains("<html", await client.GetStringAsync("", timeout.Token), StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(new Uri(address, "/api/catalog"), timeout.Token)).StatusCode);
+            Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.PostAsync("api/catalog", null, timeout.Token)).StatusCode);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+        }
+    }
+
+    /// <summary>Rejects missing input files before starting the editor service.</summary>
+    [Fact]
+    public async Task EditorReportsMissingWorkflow()
+    {
+        var result = await Run("editor", Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.json"), "--no-browser");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("Error:", result.Error);
     }
 
     /// <summary>Checks root commands and malformed arguments retain their established exit and error behavior.</summary>

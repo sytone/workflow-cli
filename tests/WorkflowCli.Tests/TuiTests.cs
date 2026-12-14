@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Xml.Linq;
+using Newtonsoft.Json.Linq;
 using WorkflowCli;
 
 namespace WorkflowCli.Tests;
@@ -29,11 +31,43 @@ public sealed class TuiTests
         Assert.Contains("IfReady: WorkflowCore.Primitives.If", preview);
         Assert.Contains("Branch 1:", preview);
         Assert.Contains("Check: WorkflowCli.Steps.AssertEqual", preview);
-        Assert.Contains("Fail if values differ.", preview);
         Assert.Contains("NextStepId:", preview);
         Assert.Contains("Inputs:", preview);
         Assert.Contains("Outputs:", preview);
         Assert.Contains("Full definition:", preview);
+    }
+
+    /// <summary>Checks every library step uses the same discovered description in the workflow preview.</summary>
+    [Fact]
+    public void PreviewUsesDiscoveredStepDescriptions()
+    {
+        var entries = JArray.Parse(XElement.Parse(DiagramLibrary.Generate()).Value);
+        foreach (var entry in entries)
+        {
+            var shape = XDocument.Parse((string)entry["xml"]!).Descendants("object").Single();
+            var stepType = (string)shape.Attribute("workflowType")!;
+            var description = (string)shape.Attribute("workflowDescription")!;
+            var workflow = new JObject
+            {
+                ["Id"] = "Review",
+                ["Version"] = 1,
+                ["Steps"] = new JArray(new JObject { ["Id"] = "Step", ["StepType"] = stepType })
+            };
+            Assert.Contains(description, WorkflowPreview.Describe(workflow.ToString()));
+        }
+    }
+
+    /// <summary>Ensures similarly named unknown types do not receive a known step's description.</summary>
+    [Fact]
+    public void PreviewDoesNotDescribeUnknownTypesByShortName()
+    {
+        var library = JArray.Parse(XElement.Parse(DiagramLibrary.Generate()).Value);
+        var log = library.Select(entry => XDocument.Parse((string)entry["xml"]!).Descendants("object").Single())
+            .Single(shape => (string?)shape.Attribute("workflowType") == "WorkflowCli.Steps.Log, WorkflowCli");
+        var preview = WorkflowPreview.Describe("""
+            {"Id":"Review","Version":1,"Steps":[{"Id":"Other","StepType":"WorkflowCli.Steps.Other.Log, WorkflowCli"}]}
+            """);
+        Assert.DoesNotContain((string)log.Attribute("workflowDescription")!, preview);
     }
 
     /// <summary>Ensures an empty definition cannot be presented as a valid workflow preview.</summary>
