@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { Background, Controls, MiniMap, ReactFlow, useNodesState, type Connection, type Edge, type Node, type ReactFlowInstance } from '@xyflow/react';
 import { addLink, addStep, changeLink, getStep, inspectWorkflow, mutate, parseJson, removeStep, replaceStep, type JsonObject, type Link } from './model';
 import { applyBindings, createBindingDraft, type BindingDraft } from './bindings';
@@ -6,6 +6,7 @@ import { autoLayout, findBranchScope, focusableNode, reconcileNodes, scopeLabel 
 import WorkflowStepNode from './WorkflowStepNode';
 import DataEditor from './DataEditor';
 import { availableDataKeys, dataExpression, safeOutputKey, usesDictionaryData } from './data';
+import { clampPanelWidth } from './panels';
 
 const nodeTypes = { workflowStep: WorkflowStepNode };
 
@@ -96,8 +97,13 @@ export default function App() {
   const [layoutOnLoad, setLayoutOnLoad] = useState(false);
   const [pendingMeasuredLayout, setPendingMeasuredLayout] = useState(false);
   const [pendingLayoutView, setPendingLayoutView] = useState(false);
+  const [bindingLayout, setBindingLayout] = useState<'grid' | 'cards'>('grid');
+  const [paletteWidth, setPaletteWidth] = useState(260);
+  const [detailsWidth, setDetailsWidth] = useState(340);
+  const [containerWidth, setContainerWidth] = useState(1400);
   const fileInput = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const graph = useMemo(() => inspectWorkflow(workflow), [workflow]);
@@ -111,6 +117,39 @@ export default function App() {
   const selectedLink = selection.kind === 'link' ? graph.links.find(l => linkId(l) === linkId(selection.link)) : undefined;
   const graphRef = useRef(graph);
   graphRef.current = graph;
+  /** Resize a panel without allowing it to consume the canvas or the other panel. */
+  const resizePanel = (side: 'palette' | 'details', requested: number) => {
+    const width = mainRef.current?.clientWidth;
+    if (!width || width < 1000) return;
+    if (side === 'palette') setPaletteWidth(clampPanelWidth(requested, width, detailsWidth, 200, 600));
+    else setDetailsWidth(clampPanelWidth(requested, width, paletteWidth, 280, 900));
+  };
+  /** Support keyboard resizing as well as dragging the separator. */
+  const resizeKey = (event: KeyboardEvent<HTMLDivElement>, side: 'palette' | 'details') => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowRight' ? 10 : -10;
+    resizePanel(side, side === 'palette' ? paletteWidth + delta : detailsWidth - delta);
+  };
+  /** Pointer capture keeps a drag active even when the pointer leaves the handle. */
+  const resizePointer = (event: PointerEvent<HTMLDivElement>, side: 'palette' | 'details') => {
+    if (!event.currentTarget.hasPointerCapture(event.pointerId) || !mainRef.current) return;
+    const bounds = mainRef.current.getBoundingClientRect();
+    resizePanel(side, side === 'palette' ? event.clientX - bounds.left : bounds.right - event.clientX);
+  };
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      setContainerWidth(width);
+      if (width < 1000) return;
+      setPaletteWidth(previous => clampPanelWidth(previous, width, 280, 200, 600));
+      setDetailsWidth(previous => clampPanelWidth(previous, width, Math.min(paletteWidth, width - 556), 280, 900));
+    });
+    observer.observe(main);
+    return () => observer.disconnect();
+  }, [loading, paletteWidth]);
   useEffect(() => {
     /** Ask the browser to warn before leaving with applied or unapplied edits. */
     const warn = (event: BeforeUnloadEvent) => { if (modified || dirty || bindingsDirty || dataUnsaved) event.preventDefault(); };
@@ -334,8 +373,8 @@ export default function App() {
       {notice && <p className="notice">{notice}</p>}
       {catalogStatus && <p>{catalogStatus}</p>}
     </div>
-    <main>
-      <aside className="panel palette">
+    <main ref={mainRef} style={{ '--palette-width': `${paletteWidth}px`, '--details-width': `${detailsWidth}px` } as CSSProperties}>
+      <aside id="palette-panel" className="panel palette" aria-label="Step palette">
         <h2>Add a step</h2>
         <label>Where to add<select value={scopes.some(s => s.key === scopeKey) ? scopeKey : 'root'} onChange={e => setScopeKey(e.target.value)}>{scopes.map(s => <option key={s.key} value={s.key}>{scopeLabel(graph, s)}</option>)}</select></label>
         <p>Choose the workflow root or an existing Do branch. To create a branch, select a branch-capable step on the canvas and use “Add Do branch” in its details. Branches are nested step sequences, not separate data variables; the parent step controls their execution. Steps are not connected automatically.</p>
@@ -361,6 +400,9 @@ export default function App() {
         <label>Condition value (JSON)<input value={expression} onChange={e => setExpression(e.target.value)} /></label>
         <button disabled={!selectedStep || !target} onClick={() => selectedStep && perform(() => addLink(workflow, selectedStep.id, target, 'select', parseJson(expression)))}>Add conditional link</button>
       </aside>
+      <div className="panel-resizer" role="separator" aria-label="Resize step palette" aria-controls="palette-panel" aria-orientation="vertical" aria-valuemin={200} aria-valuemax={Math.max(200, Math.min(600, containerWidth - detailsWidth - 276))} aria-valuenow={paletteWidth} tabIndex={0}
+        onPointerDown={e => { if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId); }}
+        onPointerMove={e => resizePointer(e, 'palette')} onKeyDown={e => resizeKey(e, 'palette')} />
       <section ref={canvasRef} className="canvas" aria-label="Workflow diagram">
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onInit={setFlow} onNodesChange={onNodesChange} onConnect={connect}
           onNodeClick={(_, node) => choose({ kind: 'step', id: node.id })}
@@ -371,8 +413,12 @@ export default function App() {
         <button className="auto-layout" onClick={arrange} disabled={!nodes.length}>Auto layout</button>
         {!graph.steps.length && <div className="canvas-empty">Add a step or open a workflow to begin.</div>}
       </section>
-      <aside className="panel details">
+      <div className="panel-resizer" role="separator" aria-label="Resize details panel" aria-controls="details-panel" aria-orientation="vertical" aria-valuemin={280} aria-valuemax={Math.max(280, Math.min(900, containerWidth - paletteWidth - 276))} aria-valuenow={detailsWidth} tabIndex={0}
+        onPointerDown={e => { if (e.button === 0) e.currentTarget.setPointerCapture(e.pointerId); }}
+        onPointerMove={e => resizePointer(e, 'details')} onKeyDown={e => resizeKey(e, 'details')} />
+      <aside id="details-panel" className="panel details" aria-label="Step details">
         <div className="details-heading"><h2>{selectedStep ? `Step: ${selectedStep.id}` : selectedLink ? 'Connection' : 'Workflow metadata'}</h2><button onClick={() => choose({ kind: 'workflow' })}>Workflow</button></div>
+        <label className="binding-layout-setting">Binding layout<select value={bindingLayout} onChange={e => setBindingLayout(e.target.value === 'cards' ? 'cards' : 'grid')}><option value="grid">Compact grid</option><option value="cards">Original cards</option></select></label>
         {selectedLink ? <>
           <p><strong>{selectedLink.source}</strong> → <strong>{selectedLink.target}</strong></p>
           <p>{selectedLink.kind === 'next' ? 'NextStepId' : `SelectNextStep: ${pretty(selectedLink.expression)}`}</p>
@@ -381,41 +427,44 @@ export default function App() {
           <button className="danger" onClick={() => { if (perform(() => changeLink(workflow, selectedLink, null))) setSelection({ kind: 'workflow' }); }}>Remove connection</button>
         </> : <>
           {selectedStep && bindingDraft && <>
-            <section className="bindings" aria-label="Step bindings">
+            <section className={`bindings ${bindingLayout === 'grid' ? 'binding-grid' : ''}`} aria-label="Step bindings">
               <h3>Step bindings {bindingsDirty && '(unapplied changes)'}</h3>
-              <p>Expressions are text; other values are edited as JSON. Unknown input bindings stay unchanged.</p>
+              <details className="binding-guidance" open={bindingLayout === 'cards' || undefined}>
+                <summary>Binding guidance</summary>
+                <p>Expressions are text; other values are edited as JSON. Unknown input bindings stay unchanged.</p>
+                {dictionaryData && <p>Choose initial data or an output from a connected preceding step. Conditional paths and loops may skip a producer or reach it only on a later iteration, so outputs are not guaranteed to exist. Other expressions can be entered manually.</p>}
+                <p>Output keys are destination data keys; expressions specify what to write, such as <code>step.Result</code>.</p>
+                {dictionaryData && <p>Use a simple data field name. Dotted paths and names matching dictionary properties are not ordinary output keys. The final shared data object is the workflow output.</p>}
+                {record(stepMetadata?.outputs) && Object.entries(stepMetadata.outputs).map(([name, description]) => <p key={name}><strong>{name}</strong>: {typeof description === 'string' ? description : ''}</p>)}
+              </details>
               {!stepMetadata && <p>Catalog metadata is unavailable for this step type. Edit inputs in JSON; existing outputs are still listed below.</p>}
               <h4>Inputs</h4>
-              {dictionaryData && <p>Choose initial data or an output from a connected preceding step. Conditional paths and loops may skip a producer or reach it only on a later iteration, so outputs are not guaranteed to exist. Other expressions can be entered manually.</p>}
               {!bindingDraft.inputsAvailable ? <p>Inputs is not an object. Edit this section in JSON to preserve its content.</p> :
                 bindingDraft.inputs.length === 0 ? <p>No catalog inputs are available.</p> :
                   bindingDraft.inputs.map((field, index) => {
                     const display = bindingText(field.value);
-                    return <div className="binding-field" key={field.name}>
-                      <label className="check"><input type="checkbox" checked={field.enabled} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, enabled: e.target.checked } : item) })} /> Set {field.name}</label>
-                      {field.description && <p>{field.description}</p>}
-                      {dictionaryData && dataProperties && <label>Use shared data for {field.name}<select value="" disabled={dirty || !inputKeys.length} onChange={e => {
+                    return <div className="binding-field binding-input" key={field.name} title={field.description || undefined}>
+                      <label className="check"><input type="checkbox" aria-describedby={field.description ? `input-description-${index}` : undefined} checked={field.enabled} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, enabled: e.target.checked } : item) })} /> Set {field.name}</label>
+                      {field.description && <p id={`input-description-${index}`} className="binding-description">{field.description}</p>}
+                      {dictionaryData && dataProperties && <label><span className="binding-label-full">Use shared data for {field.name}</span><span className="binding-label-short" aria-hidden="true">Shared data</span><select aria-label={`Use shared data for ${field.name}`} value="" disabled={dirty || !inputKeys.length} onChange={e => {
                         if (!e.target.value) return;
                         setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, enabled: true, value: JSON.stringify(dataExpression(e.target.value)) } : item) });
                       }}><option value="">Choose a field…</option>{inputKeys.map(item => <option key={item.key} value={item.key}>{item.key} ({item.sources.join(', ')})</option>)}</select></label>}
-                      <label>{field.name} {display.expression ? 'expression' : 'JSON value'}<input value={display.text} disabled={dirty || !field.enabled} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
+                      <label><span className="binding-label-full">{field.name} {display.expression ? 'expression' : 'JSON value'}</span><span className="binding-label-short" aria-hidden="true">{display.expression ? 'Expression' : 'JSON value'}</span><input aria-label={`${field.name} ${display.expression ? 'expression' : 'JSON value'}`} value={display.text} disabled={dirty || !field.enabled} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
                     </div>;
                   })}
               <h4>Outputs</h4>
-              <p>Output keys are destination data keys; expressions specify what to write, such as <code>step.Result</code>.</p>
-              {dictionaryData && <p>Use a simple data field name. Dotted paths and names matching dictionary properties are not ordinary output keys. The final shared data object is the workflow output.</p>}
-              {record(stepMetadata?.outputs) && Object.entries(stepMetadata.outputs).map(([name, description]) => <p key={name}><strong>{name}</strong>: {typeof description === 'string' ? description : ''}</p>)}
               {!bindingDraft.outputsAvailable ? <p>Outputs is not an object. Edit this section in JSON to preserve its content.</p> : <>
                 {bindingDraft.outputs.map((field, index) => {
                   const display = bindingText(field.value);
-                  return <div className="binding-field" key={index}>
-                    <label>Output {index + 1} destination data key<input list="output-data-fields" value={field.key} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, key: e.target.value } : item) })} /></label>
+                  return <div className="binding-field binding-output" key={index}>
+                    <label><span className="binding-label-full">Output {index + 1} destination data key</span><span className="binding-label-short" aria-hidden="true">Destination</span><input aria-label={`Output ${index + 1} destination data key`} list="output-data-fields" value={field.key} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, key: e.target.value } : item) })} /></label>
                     {dictionaryData && dataProperties && field.key && !safeOutputKey(field.key, dataProperties) && <p className="error">This destination is not a simple dictionary key or conflicts with a data property. Edit it only if you intend advanced Workflow Core mapping.</p>}
-                    {record(stepMetadata?.outputs) && Object.keys(stepMetadata.outputs).length > 0 && <label>Use step output for output {index + 1}<select value="" disabled={dirty} onChange={e => {
+                    {record(stepMetadata?.outputs) && Object.keys(stepMetadata.outputs).length > 0 && <label><span className="binding-label-full">Use step output for output {index + 1}</span><span className="binding-label-short" aria-hidden="true">Step output</span><select aria-label={`Use step output for output ${index + 1}`} value="" disabled={dirty} onChange={e => {
                       if (!e.target.value) return;
                       setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, value: JSON.stringify(`step.${e.target.value}`) } : item) });
                     }}><option value="">Choose a step property…</option>{Object.entries(stepMetadata.outputs).filter(([name]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)).map(([name, description]) => <option key={name} value={name}>{name}{typeof description === 'string' && description ? ` — ${description}` : ''}</option>)}</select></label>}
-                    <label>Output {index + 1} {display.expression ? 'expression' : 'JSON value'}<input value={display.text} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
+                    <label><span className="binding-label-full">Output {index + 1} {display.expression ? 'expression' : 'JSON value'}</span><span className="binding-label-short" aria-hidden="true">{display.expression ? 'Expression' : 'JSON value'}</span><input aria-label={`Output ${index + 1} ${display.expression ? 'expression' : 'JSON value'}`} value={display.text} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
                     <button disabled={dirty} onClick={() => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.filter((_, i) => i !== index) })}>Remove output {index + 1}</button>
                   </div>;
                 })}

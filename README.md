@@ -81,6 +81,12 @@ connected. To create a scope, select a branch-capable step, use **Add Do
 branch**, then add steps to the selected branch. A scope is a nested sequence
 controlled by its parent, not an independent set of data variables.
 
+The sidebars scroll independently. On wider screens, drag their inner edges
+(or focus a separator and use the arrow keys) to resize them. In the details
+panel, **Binding layout** switches between the compact grid and original cards
+without losing a draft. These display settings last for the current session.
+On narrow screens the panels stack instead of resizing horizontally.
+
 Expand **Input and output data** to create or open a separate input JSON object,
 add fields, apply edits and download it. In a step's bindings, choose an input
 field or possible step output, and map each step output property to a
