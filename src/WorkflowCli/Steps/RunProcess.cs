@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
 
@@ -31,6 +32,9 @@ public sealed class RunProcess(RunSettings settings) : StepBodyAsync
     [DiagramOutput("Process exit code.")]
     public int ExitCode { get; private set; }
 
+    /// <summary>Gets the encoding required by a specialized runner; null preserves ordinary platform process decoding.</summary>
+    internal Encoding? OutputEncoding { get; init; }
+
     /// <summary>Enforces process opt-in, captures both streams, and stops the process tree on cancellation.</summary>
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
     {
@@ -46,6 +50,8 @@ public sealed class RunProcess(RunSettings settings) : StepBodyAsync
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
+                StandardOutputEncoding = OutputEncoding,
+                StandardErrorEncoding = OutputEncoding,
                 CreateNoWindow = true
             }
         };

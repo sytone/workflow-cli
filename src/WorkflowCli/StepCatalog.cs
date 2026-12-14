@@ -44,7 +44,7 @@ internal static class StepCatalog
 
     /// <summary>Identifies primitives with nested branches for both diagram and editor templates.</summary>
     internal static bool SupportsBranches(Type type) =>
-        Steps.Any(item => item.Type == type && item.Metadata.ControlFlow is not null);
+        Steps.Any(item => item.Type == type && item.Metadata.ControlFlow is "if" or "while" or "foreach" or "sequence");
 
     /// <summary>Discovers binding guidance, including writable inputs of external Workflow Core primitives.</summary>
     internal static IReadOnlyDictionary<string, string> PropertyMetadata<T>(Type type, Func<T, string> description) where T : Attribute
@@ -71,6 +71,7 @@ internal static class StepCatalog
         var primitives = new (Type Type, DiagramStepAttribute Metadata)[]
         {
             (typeof(Delay), new("Delay", "Wait before continuing.")),
+            (typeof(Decide), new("If / else", "Evaluate a Boolean Expression once and route to the true or else target using its outcome.", "decision")),
             (typeof(Foreach), new("For each", "Run all nested branches for each item; items run in parallel by default.", "foreach")),
             (typeof(If), new("If", "When true, run all nested branches; when false, skip them. There is no implicit else branch.", "if")),
             (typeof(Sequence), new("Sequence", "Start all nested branches independently and wait for them; branches are not ordered.", "sequence")),

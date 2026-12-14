@@ -171,12 +171,13 @@ server or port, change `inputUrl` in a copy of
 path is relative to the run's current directory and is **overwritten**; change it
 to a safe path before running. The expected report is
 `BotNexus SDLC Factory | READY | approved`. The `--allow-process` flag
-explicitly permits the process step; omit it and the workflow fails at that step.
+explicitly permits the process and PowerShell steps; omit it and the workflow fails at that step.
+PowerShell 7 (`pwsh`) and `dotnet` must be available on PATH.
 
 ### draw.io diagrams
 
 The CLI can generate a draw.io library from the annotated built-in step classes
-and Workflow Core's `If`, `While`, `Foreach`, `Sequence`, and `Delay` primitives
+and Workflow Core's `Decide` (If / else), `If`, `While`, `Foreach`, `Sequence`, and `Delay` primitives
 and convert between Workflow Core JSON and a versioned `.drawio` convention.
 For example:
 
@@ -329,6 +330,7 @@ Properties listed under outputs can be mapped to workflow data via `Outputs`.
 | `WriteFile` | `Path`, `Content`, `Append` (default false) | Writes UTF-8 text; overwrites unless appending. Parent directory must exist. |
 | `HttpRequest` | `Url`, `Method` (default GET), `Body`, `ContentType` (default application/json), `Headers` (object), `TimeoutSeconds` (default 30) | `StatusCode`, `Response`; non-2xx responses fail the step. Header names must be request headers. |
 | `RunProcess` | `FileName`, `Arguments`, `WorkingDirectory`, `TimeoutSeconds` (default 60) | `StandardOutput`, `StandardError`, `ExitCode`; nonzero exit fails. Requires `--allow-process`. |
+| `RunPowerShell` | Exactly one of `Script` or `ScriptPath`; `ParametersJson` (JSON object text, default `{}`), `WorkingDirectory`, `TimeoutSeconds` (default 60) | `StandardOutput` (UTF-8 text), `StandardError`, `ExitCode`; errors/nonzero exits fail. Requires PowerShell 7 `pwsh` on PATH and `--allow-process`. |
 
 HTTP and process timeouts must be 1–3600 seconds. `RunProcess` starts an
 executable directly without a shell; argument quoting follows .NET/platform
@@ -336,12 +338,72 @@ rules. Explicitly invoking a shell is possible only when the executable itself
 is a shell. The CLI attempts to stop the process tree on cancellation or timeout.
 HTTP request bodies are sent only when `Body` is nonempty.
 
+### PowerShell and true/else examples
+
+```powershell
+workflow-cli validate examples\powershell.json
+workflow-cli run examples\powershell.json --allow-process
+workflow-cli editor examples\if-else.json
+workflow-cli run examples\if-else.json
+```
+
+`RunPowerShell` runs without profiles or interactive prompts. `ParametersJson` is
+an expression returning JSON object **text**, splatted as named script parameters,
+not interpolated into executable code. See [`powershell.json`](examples/powershell.json)
+for the DSL string escaping. A script can declare `param($Name)` and use `$Name`
+normally. Parameter names must be nonempty and case-insensitively unique.
+`ScriptPath` is resolved relative to `WorkingDirectory` (or the CLI directory);
+paths containing spaces do not need shell quoting. No execution-policy bypass is
+applied. Large encoded scripts can exceed OS command-line limits; use a script file
+instead. To return structured data, emit `ConvertTo-Json` and parse the captured
+text with `JsonExtract`. This does not preserve live PowerShell objects.
+
+Non-terminating PowerShell errors are made terminating by default.
+Thrown errors, `exit N` with nonzero N, and a final nonzero native exit code fail
+the step. Scripts can deliberately handle their own errors; do not suppress a
+failure that should fail the workflow. Timeout/cancellation attempts to kill the
+entire process tree, but cannot undo external side effects. If `pwsh` is missing,
+install PowerShell 7 or correct PATH; the step fails rather than falling back.
+
+In the editor, choose **If / else** for Workflow Core's native `Decide`. Set its
+Boolean `Expression` input, then select both outgoing targets under **True / else
+paths**. The editor creates complementary `SelectNextStep` expressions against
+the saved `outcome`; it does not evaluate the condition again. Connect each branch
+end to a shared continuation explicitly. Existing custom routing is preserved for
+JSON editing, not silently replaced. The older `If` still runs all its `Do`
+branches when true and skips them all when false; its second branch is not else.
+[`if-else.json`](examples/if-else.json) demonstrates this native routing.
+
+## Workflow persistence
+
+Workflow Core's [persistence providers](https://workflow-core.readthedocs.io/en/latest/persistence/)
+store engine execution state between steps: workflow instance identity/status/data,
+execution pointers and step persistence data, scheduled wake-ups, event
+subscriptions/events, and execution errors. A durable provider (for example
+SQLite, SQL Server, PostgreSQL, or MongoDB) lets a suitably configured host recover
+unfinished instances after restart. Event waits and timers need not keep a script
+or thread alive. The records also support instance inspection and engine
+suspend/resume/terminate operations; provider capabilities and retention vary.
+
+**This CLI currently uses the default in-memory provider.** Each `run` starts a
+new instance, prints its final data on success, and stops its host. There is no
+configured on-disk database, cross-process resume command, or persistent history.
+Durable storage/host lifecycle support would need to be added explicitly; merely
+putting a database file beside a workflow does not enable it.
+
+The engine database is not a general application database or a complete business
+audit log. It does not snapshot an executing PowerShell process or resume partway
+through a script. Recovery requires the same definitions/step code to be available;
+a step interrupted around an external side effect may run again, so scripts and
+other external operations should be idempotent. Persistence does not guarantee
+exactly-once execution of external commands.
+
 ## Trust and safety
 
 **Only run trusted definitions and data. This CLI is not a sandbox.** Workflow
 Core expressions and step types may execute code; built-in file and HTTP steps
 can access local files and the network. `--allow-process` gates only the included
-`RunProcess` step, not other steps, expressions, or custom types. Run with
+`RunProcess` and `RunPowerShell` steps, not other steps, expressions, or custom types. Run with
 least privilege and use an isolated environment for experiments. Outputs,
 errors, command arguments, process output, and workflow data may contain secrets;
 do not place secrets in definitions or publish their logs. Workflow Core supports

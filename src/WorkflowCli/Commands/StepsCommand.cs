@@ -15,7 +15,8 @@ public sealed class StepsCommand : ICliCommand
     {
         if (args.Length != 0)
             throw new ArgumentException(Cli.Usage);
-        Console.WriteLine("Log, SetText, Concat, Replace, JsonExtract, AssertEqual, ReadFile, WriteFile, HttpRequest, RunProcess");
+        foreach (var step in StepCatalog.Steps)
+            Console.WriteLine($"{step.Type.Name}: {step.Metadata.Description}");
         return Task.FromResult(0);
     }
 }

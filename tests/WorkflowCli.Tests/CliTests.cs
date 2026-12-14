@@ -29,8 +29,17 @@ public sealed class CliTests
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        await process.WaitForExitAsync(timeout.Token);
-        return (process.ExitCode, await stdout, await stderr);
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+            return (process.ExitCode, await stdout, await stderr);
+        }
+        finally
+        {
+            if (!process.HasExited)
+                process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
+        }
     }
 
     /// <summary>Resolves an example from the test output directory so tests do not depend on the working directory.</summary>
@@ -88,6 +97,11 @@ public sealed class CliTests
             Assert.Equal("sequence", entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.Sequence, WorkflowCore").GetProperty("controlFlow").GetString());
             Assert.Equal("while", entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.While, WorkflowCore").GetProperty("controlFlow").GetString());
             Assert.Equal("foreach", entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.Foreach, WorkflowCore").GetProperty("controlFlow").GetString());
+            var decision = entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.Decide, WorkflowCore");
+            Assert.Equal("decision", decision.GetProperty("controlFlow").GetString());
+            Assert.False(decision.GetProperty("supportsBranches").GetBoolean());
+            Assert.True(entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCli.Steps.RunPowerShell, WorkflowCli")
+                .GetProperty("inputs").TryGetProperty("ParametersJson", out _));
             foreach (var shape in shapes)
             {
                 var type = (string)shape.Attribute("workflowType")!;
@@ -282,6 +296,41 @@ public sealed class CliTests
         Assert.True(result.ExitCode == 0, result.Error);
         using var data = JsonDocument.Parse(result.Output);
         Assert.False(string.IsNullOrWhiteSpace(data.RootElement.GetProperty("version").GetString()));
+    }
+
+    /// <summary>Proves the editor's paired routes select only one path using the saved Decide outcome.</summary>
+    [Theory]
+    [InlineData(true, "approved")]
+    [InlineData(false, "rejected")]
+    public async Task RunsTrueElseDecision(bool condition, string expected)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"workflow-decision-{Guid.NewGuid():N}.json");
+        try
+        {
+            var workflow = JObject.Parse(await File.ReadAllTextAsync(Example("if-else.json")));
+            workflow["Steps"]![0]!["Inputs"]!["Expression"] = condition ? "true" : "false";
+            await File.WriteAllTextAsync(path, workflow.ToString());
+            var result = await Run("run", path);
+            Assert.True(result.ExitCode == 0, result.Error);
+            using var data = JsonDocument.Parse(result.Output);
+            Assert.Equal(expected, data.RootElement.GetProperty("result").GetString());
+            Assert.Equal(expected, result.Error.Trim());
+        }
+        finally { File.Delete(path); }
+    }
+
+    /// <summary>Checks PowerShell remains opt-in and its shipped script maps captured text into workflow data.</summary>
+    [Fact]
+    public async Task RunsPowerShellExampleOnlyWithOptIn()
+    {
+        var blocked = await Run("run", Example("powershell.json"));
+        Assert.NotEqual(0, blocked.ExitCode);
+        Assert.Contains("RunPowerShell requires --allow-process", blocked.Error);
+        var allowed = await Run("run", Example("powershell.json"), "--allow-process");
+        Assert.True(allowed.ExitCode == 0, allowed.Error);
+        using var data = JsonDocument.Parse(allowed.Output);
+        Assert.Equal("Hello, BotNexus", data.RootElement.GetProperty("greeting").GetString()!.Trim());
+        Assert.Equal(0, data.RootElement.GetProperty("exitCode").GetInt32());
     }
 
     /// <summary>Runs the showcase against local fixtures and checks that every catalog step is represented.</summary>

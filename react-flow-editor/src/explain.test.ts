@@ -2,8 +2,22 @@ import { describe, expect, it } from 'vitest';
 import { branchLabel, controlDetails, controlPreview, explainStep, nextLinkLabel } from './explain';
 import { reconcileNodes, scopeLabel } from './layout';
 import { inspectWorkflow } from './model';
+import { decisionConditions } from './decision';
 
 describe('step explanations', () => {
+  it('explains saved-outcome routing without inventing Do branches for Decide', () => {
+    const graph = inspectWorkflow({ Steps: [
+      { Id: 'gate', StepType: 'DecideType', Inputs: { Expression: 'data["ready"]' }, SelectNextStep: { yes: decisionConditions.true, no: decisionConditions.else } },
+      { Id: 'yes', StepType: 'X' }, { Id: 'no', StepType: 'X' },
+    ] });
+    const explanation = explainStep(graph, graph.steps[0], 'decision').join(' ');
+    expect(explanation).toContain('evaluates Expression once');
+    expect(explanation).toContain('True path: yes');
+    expect(explanation).toContain('Else (false) path: no');
+    expect(explanation).not.toContain('No Do branches are configured');
+    expect(controlPreview(graph.steps[0].step, 'decision')).toContain('data["ready"]');
+  });
+
   it('does not present a second If branch as an else', () => {
     const graph = inspectWorkflow({ Steps: [{ Id: 'gate', StepType: 'IfType', Inputs: { Condition: 'data["ready"]' }, Do: [[{ Id: 'a', StepType: 'X' }], [{ Id: 'b', StepType: 'X' }]], NextStepId: 'done' }, { Id: 'done', StepType: 'X' }] });
     const step = graph.steps[0];

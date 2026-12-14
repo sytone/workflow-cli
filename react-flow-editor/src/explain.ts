@@ -1,11 +1,12 @@
 import type { Graph, JsonObject, StepRef } from './model';
+import { decisionPath } from './decision';
 
 /** Identifies framework container behavior supplied by the reflected CLI catalog. */
-export type ControlFlow = 'if' | 'while' | 'foreach' | 'sequence';
+export type ControlFlow = 'if' | 'while' | 'foreach' | 'sequence' | 'decision';
 
 /** Reject unrecognized host metadata instead of assigning it invented semantics. */
 export function isControlFlow(value: unknown): value is ControlFlow {
-  return value === 'if' || value === 'while' || value === 'foreach' || value === 'sequence';
+  return value === 'if' || value === 'while' || value === 'foreach' || value === 'sequence' || value === 'decision';
 }
 
 /** Display a configured expression literally rather than trying to execute it. */
@@ -47,6 +48,8 @@ export function nextLinkLabel(kind: ControlFlow | undefined): string {
 /** Explain framework control behavior using the applied input expressions only. */
 export function controlDetails(step: JsonObject, kind: ControlFlow | undefined): string[] {
   switch (kind) {
+    case 'decision':
+      return [`Expression: ${input(step, 'Expression', 'not configured')}.`, 'The built-in Decide step evaluates Expression once. Paired true/else connections test the saved outcome, so only one path runs. No Do branches are used.'];
     case 'if':
       return [`Condition: ${input(step, 'Condition', 'not configured (default: false)')}.`, 'When true, all Do branches start independently and the step waits for them. When false, they are skipped. There is no implicit else branch.', 'Separate true/false paths can use complementary conditional connections. They are evaluated after this step completes, so its branches may have changed the data.'];
     case 'sequence':
@@ -63,6 +66,7 @@ export function controlDetails(step: JsonObject, kind: ControlFlow | undefined):
 /** Put the controlling input on the canvas without evaluating workflow expressions. */
 export function controlPreview(step: JsonObject, kind: ControlFlow | undefined): string | undefined {
   switch (kind) {
+    case 'decision': return `If / else: ${input(step, 'Expression', 'expression not set')}`;
     case 'if': return `If: ${input(step, 'Condition', 'not set (false)')}`;
     case 'while': return `While: ${input(step, 'Condition', 'not set (false)')}`;
     case 'foreach': return `For each: ${input(step, 'Collection', 'collection not set')}\nRunParallel: ${input(step, 'RunParallel', 'true (default)')}`;
@@ -90,13 +94,15 @@ export function explainStep(graph: Graph, ref: StepRef, kind: ControlFlow | unde
     const entry = graph.steps.find(step => step.scope === branch.key);
     lines.push(`${branchLabel(kind, branch.branch!)}: ${entry ? `${entry.id} is the entry step` : 'empty; no entry step'}.`);
   }
-  if (kind && branches.length === 0) lines.push('No Do branches are configured.');
+  if (kind && kind !== 'decision' && branches.length === 0) lines.push('No Do branches are configured.');
   if (branches.length) lines.push('Within a branch, steps follow explicit NextStepId or SelectNextStep links, not array order.');
   const links = graph.links.filter(link => link.source === ref.id);
   if (!links.length) lines.push('No outgoing connection is configured.');
   for (const link of links) lines.push(link.kind === 'next'
     ? `After this step completes, NextStepId points to ${link.target}.`
-    : `After this step completes, the conditional connection to ${link.target} uses ${configured(link.expression)}.`);
+    : kind === 'decision' && decisionPath(link.expression)
+      ? `${decisionPath(link.expression) === 'true' ? 'True' : 'Else (false)'} path: ${link.target}.`
+      : `After this step completes, the conditional connection to ${link.target} uses ${configured(link.expression)}.`);
   if (links.some(link => link.kind === 'select')) lines.push('Each matching conditional connection can run; an unconditional NextStepId also runs if present.');
   lines.push('Expressions are shown as configured, not evaluated; validation and runtime behavior may differ.');
   return lines;

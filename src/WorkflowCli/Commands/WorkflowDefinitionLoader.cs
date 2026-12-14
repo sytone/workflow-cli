@@ -35,8 +35,8 @@ internal static class WorkflowDefinitionLoader
         });
         services.AddWorkflowDSL();
         services.AddSingleton(new RunSettings(allowProcess, cancellationToken));
-        services.AddTransient<RunProcess>();
-        services.AddTransient<HttpRequest>();
+        foreach (var step in StepCatalog.Steps)
+            services.AddTransient(step.Type);
         return services.BuildServiceProvider();
     }
 

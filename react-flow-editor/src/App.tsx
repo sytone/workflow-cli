@@ -8,6 +8,8 @@ import DataEditor from './DataEditor';
 import { availableDataKeys, dataExpression, safeOutputKey, usesDictionaryData } from './data';
 import { clampPanelWidth } from './panels';
 import { branchLabel, controlDetails, explainStep, isControlFlow, nextLinkLabel, type ControlFlow } from './explain';
+import DecisionEditor from './DecisionEditor';
+import { decisionLinkLabel, setDecisionTargets } from './decision';
 
 const nodeTypes = { workflowStep: WorkflowStepNode };
 
@@ -282,7 +284,8 @@ export default function App() {
   const choose = (next: Selection) => { if (guard()) { setSelection(next); setError(''); } };
   const edges: Edge[] = graph.links.map(link => ({
     id: linkId(link), source: link.source, target: link.target,
-    label: link.kind === 'next' ? nextLinkLabel(controlKinds.get(String(graph.steps.find(step => step.id === link.source)?.step.StepType))) : `Select: ${pretty(link.expression)}`,
+    label: link.kind === 'next' ? nextLinkLabel(controlKinds.get(String(graph.steps.find(step => step.id === link.source)?.step.StepType)))
+      : controlKinds.get(String(graph.steps.find(step => step.id === link.source)?.step.StepType)) === 'decision' ? decisionLinkLabel(link) : `Select: ${pretty(link.expression)}`,
     type: 'smoothstep', animated: link.kind === 'select',
     style: { stroke: link.kind === 'select' ? '#b55c16' : '#275ab0', strokeWidth: 2 },
     data: { link },
@@ -295,6 +298,10 @@ export default function App() {
   }
   /** Translate a dragged connection into an unconditional Workflow Core link. */
   const connect = (connection: Connection) => {
+    if (connection.source && controlKinds.get(String(graph.steps.find(step => step.id === connection.source)?.step.StepType)) === 'decision') {
+      setError('Use the decision step’s True / else paths controls instead of an unconditional connection.');
+      return;
+    }
     if (connection.source && connection.target) perform(() => addLink(workflow, connection.source!, connection.target!, 'next'));
   };
   /** Validate and apply the complete step or workflow metadata JSON draft. */
@@ -435,6 +442,8 @@ export default function App() {
             {explainStep(graph, selectedStep, stepMetadata?.controlFlow ?? undefined).map((text, index) => <p key={index}>{text}</p>)}
           </div>}
         </section>}
+        {selectedStep && stepMetadata?.controlFlow === 'decision' && <DecisionEditor key={selectedStep.id} graph={graph} step={selectedStep}
+          disabled={dirty || bindingsDirty} onApply={(yes, no) => perform(() => setDecisionTargets(workflow, selectedStep.id, yes, no))} />}
         {selectedLink ? <>
           <p><strong>{selectedLink.source}</strong> → <strong>{selectedLink.target}</strong></p>
           <p>{selectedLink.kind === 'next' ? 'NextStepId' : `SelectNextStep: ${pretty(selectedLink.expression)}`}</p>

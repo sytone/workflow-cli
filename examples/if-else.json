@@ -1,0 +1,34 @@
+{
+  "Id": "TrueElseExample",
+  "Version": 1,
+  "Steps": [
+    {
+      "Id": "Ready",
+      "StepType": "WorkflowCore.Primitives.Decide, WorkflowCore",
+      "Inputs": { "Expression": "true" },
+      "SelectNextStep": {
+        "Approved": "Convert.ToBoolean(outcome)",
+        "Rejected": "!Convert.ToBoolean(outcome)"
+      }
+    },
+    {
+      "Id": "Approved",
+      "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+      "Inputs": { "Value": "\"approved\"" },
+      "Outputs": { "result": "step.Result" },
+      "NextStepId": "Done"
+    },
+    {
+      "Id": "Rejected",
+      "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+      "Inputs": { "Value": "\"rejected\"" },
+      "Outputs": { "result": "step.Result" },
+      "NextStepId": "Done"
+    },
+    {
+      "Id": "Done",
+      "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+      "Inputs": { "Message": "data[\"result\"]" }
+    }
+  ]
+}

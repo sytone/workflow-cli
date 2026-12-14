@@ -7,6 +7,28 @@
       "Id": "Start",
       "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
       "Inputs": { "Message": "\"Starting SDLC factory showcase\"" },
+      "NextStepId": "CheckPowerShell"
+    },
+    {
+      "Id": "CheckPowerShell",
+      "StepType": "WorkflowCli.Steps.RunPowerShell, WorkflowCli",
+      "Inputs": { "Script": "\"Write-Output 'PowerShell ready'\"" },
+      "Outputs": { "powerShellStatus": "step.StandardOutput" },
+      "NextStepId": "ChooseManifest"
+    },
+    {
+      "Id": "ChooseManifest",
+      "StepType": "WorkflowCore.Primitives.Decide, WorkflowCore",
+      "Inputs": { "Expression": "true" },
+      "SelectNextStep": {
+        "FetchManifest": "Convert.ToBoolean(outcome)",
+        "SkipManifest": "!Convert.ToBoolean(outcome)"
+      }
+    },
+    {
+      "Id": "SkipManifest",
+      "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+      "Inputs": { "Message": "\"Manifest path not selected\"" },
       "NextStepId": "FetchManifest"
     },
     {
