@@ -3,13 +3,17 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Steps;
 
+/// <summary>Reads local text into workflow data for file-based prototypes.</summary>
 [DiagramStep("Read file", "Read a text file.")]
 public sealed class ReadFile : StepBodyAsync
 {
+    /// <summary>Gets or sets the local file path; missing files fail the step.</summary>
     [DiagramInput("Path of the file to read.")]
     public string Path { get; set; } = "";
+    /// <summary>Gets the file text for mapping into workflow data.</summary>
     [DiagramOutput("Contents of the file.")]
     public string Content { get; private set; } = "";
+    /// <summary>Reads the entire file asynchronously before advancing the workflow.</summary>
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
     {
         Content = await File.ReadAllTextAsync(Path);

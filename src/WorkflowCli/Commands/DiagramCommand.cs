@@ -4,11 +4,22 @@ using Microsoft.Extensions.Logging;
 using Newtonsoft.Json.Linq;
 using WorkflowCore.Interface;
 using WorkflowCore.Services.DefinitionStorage;
+using WorkflowCli.Commands;
 
 namespace WorkflowCli;
 
-public static class DiagramCommand
+/// <summary>Provides local draw.io library and conversion operations through the root CLI dispatcher.</summary>
+public sealed class DiagramCommand : ICliCommand
 {
+    /// <summary>Gets the verb used to access diagram operations.</summary>
+    public string Name => "diagram";
+    /// <summary>Gets the concise root help entry; detailed subcommand help is kept separately.</summary>
+    string ICliCommand.Usage => "workflow-cli diagram <new|library|edit|export|import|validate> ...";
+    /// <summary>Places diagram operations after the primary workflow commands in root help.</summary>
+    public int HelpOrder => 4;
+    /// <summary>Forwards root dispatch to the existing diagram entry point for compatibility.</summary>
+    public Task<int> ExecuteAsync(string[] args) => RunAsync(args);
+
     public const string Usage = """
         Usage:
           workflow-cli diagram new <diagram.drawio> <workflow-id> [--force]
@@ -21,6 +32,7 @@ public static class DiagramCommand
         Open the generated library in draw.io using File > Open Library from > Device.
         """;
 
+    /// <summary>Parses and executes a diagram subcommand without uploading local files.</summary>
     public static async Task<int> RunAsync(string[] args)
     {
         if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
@@ -98,6 +110,7 @@ public static class DiagramCommand
         return 0;
     }
 
+    /// <summary>Bounds file size before reading to limit diagram conversion memory use.</summary>
     private static async Task<string> ReadInput(string path)
     {
         const long maximumBytes = 32 * 1024 * 1024;
@@ -106,6 +119,7 @@ public static class DiagramCommand
         return await File.ReadAllTextAsync(path);
     }
 
+    /// <summary>Creates output without overwriting unless the caller explicitly requests it.</summary>
     private static async Task WriteOutput(string path, string content, bool force)
     {
         await using var stream = new FileStream(path, force ? FileMode.Create : FileMode.CreateNew,
@@ -114,6 +128,7 @@ public static class DiagramCommand
         await writer.WriteAsync(content);
     }
 
+    /// <summary>Rejects identical input and output paths so conversion cannot overwrite its source.</summary>
     private static void EnsureDifferent(string input, string output)
     {
         if (string.Equals(Path.GetFullPath(input), Path.GetFullPath(output),
@@ -121,6 +136,7 @@ public static class DiagramCommand
             throw new ArgumentException("Input and output paths must be different.");
     }
 
+    /// <summary>Resolves an explicit or locally installed draw.io executable without using a web editor.</summary>
     private static string FindEditor(string? requested)
     {
         if (requested is not null)

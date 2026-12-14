@@ -2,10 +2,16 @@ using System.Diagnostics;
 
 namespace WorkflowCli;
 
+/// <summary>Captures a child CLI invocation so the TUI can display its result without sharing the terminal.</summary>
+/// <param name="ExitCode">The child process result used to distinguish success from failure.</param>
+/// <param name="Output">Captured standard output, including completed workflow data.</param>
+/// <param name="Error">Captured standard error, including step logs and failures.</param>
 public sealed record WorkflowCommandResult(int ExitCode, string Output, string Error);
 
+/// <summary>Runs the CLI in a child process to keep workflow output from corrupting the TUI.</summary>
 public static class WorkflowCommand
 {
+    /// <summary>Captures both output streams and terminates the child process tree when cancellation is requested.</summary>
     public static async Task<WorkflowCommandResult> RunAsync(
         IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {

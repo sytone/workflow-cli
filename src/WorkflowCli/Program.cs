@@ -1,172 +1,44 @@
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using WorkflowCore.Interface;
-using WorkflowCore.Models;
-using WorkflowCore.Services.DefinitionStorage;
 using WorkflowCli;
-using WorkflowCli.Steps;
+using WorkflowCli.Commands;
 
 return await Cli.RunAsync(args);
 
 namespace WorkflowCli
 {
+    /// <summary>Provides the default string-keyed workflow state when a definition does not specify a data type.</summary>
     public sealed class WorkflowData : Dictionary<string, object?>
     {
     }
 
+    /// <summary>Shares run-specific execution policy with steps resolved by dependency injection.</summary>
+    /// <param name="AllowProcess">Whether the user explicitly permits the built-in process step.</param>
+    /// <param name="CancellationToken">The host cancellation token used to stop long-running steps.</param>
     public sealed record RunSettings(bool AllowProcess, CancellationToken CancellationToken);
 
+    /// <summary>Discovers root commands and translates their errors into consistent CLI exit results.</summary>
     public static class Cli
     {
-        private const string Usage = """
-            Usage:
-              workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--allow-process]
-              workflow-cli validate <workflow.json>
-              workflow-cli steps
-              workflow-cli tui [--timeout <seconds>] [--allow-process]
-              workflow-cli diagram <new|library|edit|export|import|validate> ...
+        private static readonly Lazy<IReadOnlyDictionary<string, ICliCommand>> Commands = new(DiscoverCommands);
 
-            Workflows are trusted code. See README.md before running them.
-            """;
+        /// <summary>Builds root help from command metadata so new commands do not require a separate registry.</summary>
+        internal static string Usage => string.Join(Environment.NewLine,
+            new[] { "Usage:" }
+                .Concat(Commands.Value.Values.Where(command => command.Usage is not null)
+                    .OrderBy(command => command.HelpOrder)
+                    .ThenBy(command => command.Name, StringComparer.Ordinal)
+                    .Select(command => $"  {command.Usage}"))
+                .Concat(["", "Workflows are trusted code. See README.md before running them."]));
 
+        /// <summary>Dispatches a root verb and reports cancellation or failure without hiding the error.</summary>
         public static async Task<int> RunAsync(string[] args)
         {
-            if (args.Length == 0 || args[0] is "--help" or "-h" or "help")
-            {
-                Console.WriteLine(Usage);
-                return 0;
-            }
-            if (args is ["steps"])
-            {
-                Console.WriteLine("Log, SetText, Concat, Replace, JsonExtract, AssertEqual, ReadFile, WriteFile, HttpRequest, RunProcess");
-                return 0;
-            }
-
             try
             {
-                if (args[0] == "diagram")
-                    return await DiagramCommand.RunAsync(args[1..]);
-                if (args[0] == "tui")
-                {
-                    var tuiTimeout = 300;
-                    var tuiTimeoutSpecified = false;
-                    var tuiAllowProcess = false;
-                    for (var i = 1; i < args.Length; i++)
-                    {
-                        switch (args[i])
-                        {
-                            case "--timeout" when !tuiTimeoutSpecified && i + 1 < args.Length:
-                                if (!int.TryParse(args[++i], out tuiTimeout) || tuiTimeout is < 1 or > 86400)
-                                    throw new ArgumentException("--timeout must be between 1 and 86400 seconds.");
-                                tuiTimeoutSpecified = true;
-                                break;
-                            case "--allow-process" when !tuiAllowProcess:
-                                tuiAllowProcess = true;
-                                break;
-                            default:
-                                throw new ArgumentException($"Unknown or incomplete option: {args[i]}");
-                        }
-                    }
-                    if (Console.IsInputRedirected || Console.IsOutputRedirected)
-                        throw new InvalidOperationException("The TUI requires an interactive terminal.");
-                    return WorkflowTui.Run(tuiTimeout, tuiAllowProcess);
-                }
-                if (args.Length < 2 || args[0] is not ("run" or "validate"))
+                if (args.Length == 0 || args[0] is "--help" or "-h")
+                    return await Commands.Value["help"].ExecuteAsync([]);
+                if (!Commands.Value.TryGetValue(args[0], out var command))
                     throw new ArgumentException(Usage);
-
-                string? dataFile = null;
-                var timeout = 300;
-                var timeoutSpecified = false;
-                var allowProcess = false;
-                for (var i = 2; i < args.Length; i++)
-                {
-                    switch (args[i])
-                    {
-                        case "--data" when args[0] == "run" && dataFile is null && i + 1 < args.Length:
-                            dataFile = args[++i];
-                            break;
-                        case "--timeout" when args[0] == "run" && !timeoutSpecified && i + 1 < args.Length:
-                            if (!int.TryParse(args[++i], out timeout) || timeout < 1 || timeout > 86400)
-                                throw new ArgumentException("--timeout must be between 1 and 86400 seconds.");
-                            timeoutSpecified = true;
-                            break;
-                        case "--allow-process" when args[0] == "run" && !allowProcess:
-                            allowProcess = true;
-                            break;
-                        default:
-                            throw new ArgumentException($"Unknown or incomplete option: {args[i]}");
-                    }
-                }
-
-                var source = JObject.Parse(await File.ReadAllTextAsync(args[1]));
-                if (source["DataType"] is null)
-                    source["DataType"] = "WorkflowCli.WorkflowData, WorkflowCli";
-                if (source["DefaultErrorBehavior"] is null)
-                    source["DefaultErrorBehavior"] = "Terminate";
-
-                using var cancellation = new CancellationTokenSource();
-                var services = new ServiceCollection();
-                services.AddLogging(builder => builder.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace)
-                    .SetMinimumLevel(LogLevel.Warning));
-                services.AddWorkflow(options =>
-                {
-                    options.UsePollInterval(TimeSpan.FromMilliseconds(100));
-                    options.UseIdleTime(TimeSpan.FromMilliseconds(50));
-                });
-                services.AddWorkflowDSL();
-                services.AddSingleton(new RunSettings(allowProcess, cancellation.Token));
-                services.AddTransient<RunProcess>();
-                services.AddTransient<HttpRequest>();
-                using var provider = services.BuildServiceProvider();
-                var definition = provider.GetRequiredService<IDefinitionLoader>()
-                    .LoadDefinition(source.ToString(), Deserializers.Json);
-
-                if (args[0] == "validate")
-                {
-                    Console.WriteLine($"Valid: {definition.Id} v{definition.Version}");
-                    return 0;
-                }
-
-                var data = dataFile is null
-                    ? Activator.CreateInstance(definition.DataType)
-                    : JsonConvert.DeserializeObject(await File.ReadAllTextAsync(dataFile), definition.DataType);
-                if (data is null)
-                    throw new ArgumentException("Workflow data must be a non-null JSON object.");
-
-                cancellation.CancelAfter(TimeSpan.FromSeconds(timeout));
-                ConsoleCancelEventHandler cancelHandler = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
-                Console.CancelKeyPress += cancelHandler;
-                var host = provider.GetRequiredService<IWorkflowHost>();
-                host.OnStepError += (_, step, error) =>
-                    Console.Error.WriteLine($"Step '{step.Name ?? step.ExternalId}' failed: {error.Message}");
-                try
-                {
-                    host.Start();
-                    var id = await host.StartWorkflow(definition.Id, definition.Version, data);
-                    while (true)
-                    {
-                        cancellation.Token.ThrowIfCancellationRequested();
-                        var instance = await host.PersistenceStore.GetWorkflowInstance(id);
-                        if (instance.Status == WorkflowStatus.Complete)
-                        {
-                            Console.WriteLine(JsonConvert.SerializeObject(instance.Data, Formatting.Indented));
-                            return 0;
-                        }
-                        if (instance.Status is WorkflowStatus.Terminated or WorkflowStatus.Suspended)
-                        {
-                            Console.Error.WriteLine($"Workflow {instance.Status.ToString().ToLowerInvariant()}.");
-                            return 1;
-                        }
-                        await Task.Delay(100, cancellation.Token);
-                    }
-                }
-                finally
-                {
-                    host.Stop();
-                    Console.CancelKeyPress -= cancelHandler;
-                }
+                return await command.ExecuteAsync(args[1..]);
             }
             catch (OperationCanceledException)
             {
@@ -178,6 +50,23 @@ namespace WorkflowCli
                 Console.Error.WriteLine($"Error: {ex.Message}");
                 return 1;
             }
+        }
+
+        /// <summary>Creates commands from this assembly and rejects missing or duplicate names.</summary>
+        private static IReadOnlyDictionary<string, ICliCommand> DiscoverCommands()
+        {
+            var commands = new Dictionary<string, ICliCommand>(StringComparer.Ordinal);
+            foreach (var type in typeof(Cli).Assembly.GetTypes()
+                .Where(type => type.IsClass && !type.IsAbstract && typeof(ICliCommand).IsAssignableFrom(type)))
+            {
+                if (Activator.CreateInstance(type) is not ICliCommand command)
+                    throw new InvalidOperationException($"Could not create command '{type.FullName}'.");
+                if (string.IsNullOrWhiteSpace(command.Name))
+                    throw new InvalidOperationException($"Command '{type.FullName}' has no name.");
+                if (!commands.TryAdd(command.Name, command))
+                    throw new InvalidOperationException($"Duplicate command name '{command.Name}'.");
+            }
+            return commands;
         }
     }
 }

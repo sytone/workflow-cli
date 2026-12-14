@@ -3,11 +3,14 @@ using WorkflowCli;
 
 namespace WorkflowCli.Tests;
 
+/// <summary>Covers workflow inspection and the isolated child runner used by the terminal interface.</summary>
 public sealed class TuiTests
 {
+    /// <summary>Resolves example files independently of the test process working directory.</summary>
     private static string Example(string name) =>
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "examples", name));
 
+    /// <summary>Checks the preview exposes bindings and nested branches before a workflow is run.</summary>
     [Fact]
     public void PreviewShowsBindingsTransitionsAndNestedBranches()
     {
@@ -33,12 +36,14 @@ public sealed class TuiTests
         Assert.Contains("Full definition:", preview);
     }
 
+    /// <summary>Ensures an empty definition cannot be presented as a valid workflow preview.</summary>
     [Fact]
     public void PreviewRejectsMissingSteps()
     {
         Assert.Throws<ArgumentException>(() => WorkflowPreview.Describe("""{"Id":"NoSteps"}"""));
     }
 
+    /// <summary>Verifies the TUI child runner captures the CLI's JSON result and diagnostic stream.</summary>
     [Fact]
     public async Task TuiRunnerUsesExistingCliAndCapturesOutput()
     {
@@ -50,6 +55,7 @@ public sealed class TuiTests
         Assert.Contains("Hello, BotNexus", result.Error);
     }
 
+    /// <summary>Checks child process errors remain visible to the terminal interface.</summary>
     [Fact]
     public async Task TuiRunnerReportsFailure()
     {
@@ -58,6 +64,7 @@ public sealed class TuiTests
         Assert.Contains("Error:", result.Error);
     }
 
+    /// <summary>Ensures cancellation stops a child workflow rather than leaving a long-running process behind.</summary>
     [Fact]
     public async Task TuiRunnerCanBeCancelled()
     {
@@ -74,6 +81,7 @@ public sealed class TuiTests
         finally { File.Delete(path); }
     }
 
+    /// <summary>Checks that terminal initialization is refused when the process has redirected streams.</summary>
     [Fact]
     public async Task TuiRejectsRedirectedTerminal()
     {
@@ -82,6 +90,7 @@ public sealed class TuiTests
         Assert.Contains("interactive terminal", result.Error);
     }
 
+    /// <summary>Ensures invalid TUI options are reported before attempting interactive terminal setup.</summary>
     [Fact]
     public async Task TuiArgumentsAreValidatedBeforeTerminalInitialization()
     {

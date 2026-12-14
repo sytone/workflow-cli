@@ -43,6 +43,11 @@ workflow-cli diagram import <diagram.drawio> <workflow.json> [--force]
 workflow-cli diagram validate <diagram.drawio>
 ```
 
+Root commands live in `src\WorkflowCli\Commands`. To add one, implement
+`ICliCommand` in this assembly with a unique, case-sensitive name, usage text,
+help order, and a public parameterless constructor. The CLI discovers commands
+and builds its help text automatically; it does not load external plugins.
+
 ### draw.io diagrams
 
 The CLI can generate a draw.io library from the annotated built-in step classes

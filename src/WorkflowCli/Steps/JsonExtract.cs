@@ -5,15 +5,20 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Steps;
 
+/// <summary>Selects values from JSON so workflows can pass structured responses into later steps.</summary>
 [DiagramStep("Extract JSON value", "Select a value from JSON using a JSONPath expression.")]
 public sealed class JsonExtract : StepBody
 {
+    /// <summary>Gets or sets the JSON text to inspect.</summary>
     [DiagramInput("JSON text to parse.")]
     public string Json { get; set; } = "";
+    /// <summary>Gets or sets the JSONPath expression identifying the required value.</summary>
     [DiagramInput("JSONPath selecting the value.")]
     public string Path { get; set; } = "";
+    /// <summary>Gets the selected string or compact JSON for mapping into workflow data.</summary>
     [DiagramOutput("Selected value as text or compact JSON.")]
     public string Result { get; private set; } = "";
+    /// <summary>Extracts the requested token and fails when the path does not match.</summary>
     public override ExecutionResult Run(IStepExecutionContext context)
     {
         var value = JToken.Parse(Json).SelectToken(Path, errorWhenNoMatch: true)

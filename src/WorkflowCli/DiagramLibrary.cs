@@ -5,27 +5,40 @@ using WorkflowCore.Primitives;
 
 namespace WorkflowCli;
 
+/// <summary>Marks a built-in step for library discovery and supplies its user-facing description.</summary>
+/// <param name="label">The shape label shown in draw.io.</param>
+/// <param name="description">The explanation attached to the generated shape.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 internal sealed class DiagramStepAttribute(string label, string description) : Attribute
 {
+    /// <summary>Gets the display label, which is independent of the executable step type.</summary>
     public string Label { get; } = label;
+    /// <summary>Gets the description presented with the shape's metadata.</summary>
     public string Description { get; } = description;
 }
 
+/// <summary>Marks a workflow-bindable input so the diagram library can describe it.</summary>
+/// <param name="description">The input's meaning and any relevant constraint.</param>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 internal sealed class DiagramInputAttribute(string description) : Attribute
 {
+    /// <summary>Gets the input guidance embedded in generated shape metadata.</summary>
     public string Description { get; } = description;
 }
 
+/// <summary>Marks a step result so the diagram library can describe available output bindings.</summary>
+/// <param name="description">The result's meaning for downstream workflow steps.</param>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 internal sealed class DiagramOutputAttribute(string description) : Attribute
 {
+    /// <summary>Gets the output guidance embedded in generated shape metadata.</summary>
     public string Description { get; } = description;
 }
 
+/// <summary>Generates a draw.io palette from step metadata so the library tracks available code.</summary>
 public static class DiagramLibrary
 {
+    /// <summary>Discovers annotated steps and supported primitives in a stable order for reproducible libraries.</summary>
     public static string Generate()
     {
         var builtIns = typeof(DiagramLibrary).Assembly.GetTypes()
@@ -49,6 +62,7 @@ public static class DiagramLibrary
             .ToString(SaveOptions.DisableFormatting);
     }
 
+    /// <summary>Creates an editable draw.io shape carrying the executable type and binding metadata.</summary>
     private static object CreateEntry(Type type, DiagramStepAttribute metadata)
     {
         var shape = new XElement("object",
@@ -81,6 +95,7 @@ public static class DiagramLibrary
         return new { xml = model.ToString(SaveOptions.DisableFormatting), w = 160, h = 60, title = metadata.Label };
     }
 
+    /// <summary>Serializes input or output guidance, reflecting primitive inputs that cannot carry local attributes.</summary>
     private static string PropertyMetadata<T>(Type type, Func<T, string> description) where T : Attribute
     {
         var properties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)

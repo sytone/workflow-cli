@@ -9,12 +9,14 @@ using Newtonsoft.Json.Linq;
 
 namespace WorkflowCli;
 
+/// <summary>Converts workflow JSON and versioned draw.io graphs without deriving execution from visual styling.</summary>
 public static class WorkflowDiagram
 {
     private const int MaxCharacters = 16 * 1024 * 1024;
     private static readonly string[] StepFields =
         ["Id", "StepType", "Inputs", "Outputs", "NextStepId", "SelectNextStep", "Do"];
 
+    /// <summary>Creates an empty, versioned diagram so users can author a workflow with the generated library.</summary>
     public static string New(string id)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -22,6 +24,7 @@ public static class WorkflowDiagram
         return SerializeDocument(CreateDocument(new JObject { ["Id"] = id, ["Version"] = 1 }, new XElement("root")));
     }
 
+    /// <summary>Maps workflow steps, ordering, branches, and conditions into deterministic draw.io metadata.</summary>
     public static string Export(string json)
     {
         var workflow = ParseObject(json, "workflow");
@@ -55,6 +58,7 @@ public static class WorkflowDiagram
         }
         return SerializeDocument(CreateDocument(properties, root));
 
+        // Flatten nested scopes into shapes while retaining their parent and branch for reconstruction.
         void AddSteps(JArray list, string? parent, int branch)
         {
             if (list.Count > 10001)
@@ -131,6 +135,7 @@ public static class WorkflowDiagram
         }
     }
 
+    /// <summary>Reconstructs workflow JSON from marked shapes and edges, rejecting ambiguous or invalid graphs.</summary>
     public static string Import(string xml)
     {
         var document = ReadXml(xml);
@@ -269,6 +274,7 @@ public static class WorkflowDiagram
         }
 
         var visited = new HashSet<string>(StringComparer.Ordinal);
+        // Rebuild each nested scope in its recorded order and detect unreachable or cyclic parents.
         JArray Build(string? parent, int branch)
         {
             var result = new JArray();
@@ -297,6 +303,7 @@ public static class WorkflowDiagram
         return workflow.ToString(Newtonsoft.Json.Formatting.Indented);
     }
 
+    /// <summary>Wraps graph cells and workflow metadata in the single-page format understood by draw.io.</summary>
     private static XDocument CreateDocument(JObject properties, XElement root)
     {
         root.AddFirst(new XElement("mxCell", new XAttribute("id", "1"), new XAttribute("parent", "0")));
@@ -313,6 +320,7 @@ public static class WorkflowDiagram
                 new XElement("mxGraphModel", root))));
     }
 
+    /// <summary>Serializes a diagram within the same size bound imposed on imported XML.</summary>
     private static string SerializeDocument(XDocument document)
     {
         var result = document.ToString();
@@ -321,6 +329,7 @@ public static class WorkflowDiagram
         return result;
     }
 
+    /// <summary>Parses bounded XML with DTDs and external entity resolution disabled.</summary>
     private static XDocument ReadXml(string xml)
     {
         if (xml.Length > MaxCharacters)
@@ -330,6 +339,7 @@ public static class WorkflowDiagram
         return XDocument.Load(reader);
     }
 
+    /// <summary>Decodes a draw.io compressed page while limiting decompressed size.</summary>
     private static string Decompress(string compressed)
     {
         byte[] bytes;
@@ -349,9 +359,11 @@ public static class WorkflowDiagram
         return Uri.UnescapeDataString(Encoding.UTF8.GetString(output.ToArray()));
     }
 
+    /// <summary>Requires object-shaped metadata so unexpected JSON shapes fail with context.</summary>
     private static JObject ParseObject(string json, string context) =>
         ParseToken(json, context) as JObject ?? throw new ArgumentException($"{context} must be a JSON object.");
 
+    /// <summary>Parses strict JSON and checks numeric precision to prevent lossy workflow round trips.</summary>
     private static JToken ParseToken(string json, string context)
     {
         try
@@ -372,6 +384,7 @@ public static class WorkflowDiagram
         catch (System.Text.Json.JsonException ex) { throw new ArgumentException($"Invalid JSON in {context}: {ex.Message}", ex); }
     }
 
+    /// <summary>Compares parsed decimal values to their original spelling to detect precision loss.</summary>
     private static void CheckNumbers(System.Text.Json.JsonElement original, JToken token, string context)
     {
         switch (original.ValueKind)
@@ -394,6 +407,7 @@ public static class WorkflowDiagram
         }
     }
 
+    /// <summary>Normalizes a JSON number into digits and exponent for exact value comparison.</summary>
     private static (string Digits, BigInteger Exponent) NormalizeNumber(string value)
     {
         if (value.Length > 1024)
@@ -415,12 +429,16 @@ public static class WorkflowDiagram
         return (negative ? "-" + digits : digits, exponent);
     }
 
+    /// <summary>Serializes metadata without formatting so it fits consistently in XML attributes.</summary>
     private static string Compact(JToken token) => token.ToString(Newtonsoft.Json.Formatting.None);
+    /// <summary>Requires a JSON string before validating a workflow identifier or type.</summary>
     private static string RequiredString(JToken? value, string name) =>
         value?.Type == JTokenType.String ? RequiredString(value.Value<string>(), name) : throw new ArgumentException($"{name} must be a non-empty string.");
+    /// <summary>Rejects blank metadata values whose absence would make workflow semantics ambiguous.</summary>
     private static string RequiredString(string? value, string name) =>
         !string.IsNullOrWhiteSpace(value) ? value : throw new ArgumentException($"{name} must be a non-empty string.");
 
+    /// <summary>Reads bounded ordering or branch metadata, using the supplied fallback when absent.</summary>
     private static int OptionalNumber(XElement element, string name, int fallback)
     {
         var value = (string?)element.Attribute(name);
@@ -431,6 +449,7 @@ public static class WorkflowDiagram
         return result;
     }
 
+    /// <summary>Requires a workflow ID and positive version before exporting or importing a definition.</summary>
     private static void ValidateWorkflow(JObject properties)
     {
         RequiredString(properties["Id"], "Workflow Id");
@@ -438,9 +457,19 @@ public static class WorkflowDiagram
             throw new ArgumentException("Workflow Version must be a positive integer.");
     }
 
+    /// <summary>Tracks a parsed shape and its scope until the original workflow hierarchy can be rebuilt.</summary>
+    /// <param name="Id">Stable workflow step ID, independent of the visual cell ID.</param>
+    /// <param name="Data">The step's non-edge JSON fields and reconstructed bindings.</param>
+    /// <param name="Parent">The enclosing step ID, or null for a top-level step.</param>
+    /// <param name="Branch">The zero-based index of the enclosing branch.</param>
+    /// <param name="Branches">The number of child branches, or null when no Do field exists.</param>
+    /// <param name="Order">Explicit step order within the scope, when provided.</param>
+    /// <param name="Index">Original cell index used to order shapes without explicit order.</param>
+    /// <param name="HasSelect">Whether an empty conditional selection must also be preserved.</param>
     private sealed record DiagramStep(string Id, JObject Data, string? Parent, int Branch, int? Branches,
         int Order, int Index, bool HasSelect)
     {
+        /// <summary>Gets conditional edges until they can be ordered and written as SelectNextStep.</summary>
         public List<(string Target, JToken Condition, int Order, int Index)> Choices { get; } = [];
     }
 }

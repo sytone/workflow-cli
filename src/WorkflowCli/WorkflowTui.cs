@@ -5,8 +5,10 @@ using Terminal.Gui.Views;
 
 namespace WorkflowCli;
 
+/// <summary>Coordinates local workflow inspection and child-process execution in an interactive terminal.</summary>
 public static class WorkflowTui
 {
+    /// <summary>Runs the TUI with the caller's timeout and process policy, keeping execution output out of the terminal UI.</summary>
     public static int Run(int timeout, bool allowProcess)
     {
         using IApplication app = Application.Create();
@@ -47,6 +49,7 @@ public static class WorkflowTui
         CancellationTokenSource? runCancellation = null;
         Task<WorkflowCommandResult>? running = null;
 
+        // Keep file selection inside the application loop so the terminal view remains consistent.
         string? PickFile(string title)
         {
             using var dialog = new OpenDialog { Title = title, OpenMode = OpenMode.File, MustExist = true, Path = Environment.CurrentDirectory };
@@ -54,6 +57,7 @@ public static class WorkflowTui
             return dialog.FilePaths.FirstOrDefault();
         }
 
+        // Capture reviewed file contents so a later run can detect changes since inspection.
         bool LoadFiles()
         {
             try

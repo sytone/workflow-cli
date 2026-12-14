@@ -4,11 +4,14 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using WorkflowCli;
+using WorkflowCli.Commands;
 
 namespace WorkflowCli.Tests;
 
+/// <summary>Exercises the packaged CLI boundary so command parsing and workflow behavior remain compatible.</summary>
 public sealed class CliTests
 {
+    /// <summary>Runs a CLI process with captured streams so tests can assert real exit and output behavior.</summary>
     private static async Task<(int ExitCode, string Output, string Error)> Run(params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
@@ -28,9 +31,55 @@ public sealed class CliTests
         return (process.ExitCode, await stdout, await stderr);
     }
 
+    /// <summary>Resolves an example from the test output directory so tests do not depend on the working directory.</summary>
     private static string Example(string name) =>
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "examples", name));
 
+    /// <summary>Checks discovered commands appear in generated help without a separate registration list.</summary>
+    [Fact]
+    public async Task HelpIncludesDiscoveredCommandUsage()
+    {
+        var commands = typeof(Cli).Assembly.GetTypes()
+            .Where(type => type.IsClass && !type.IsAbstract && typeof(ICliCommand).IsAssignableFrom(type))
+            .Select(type => Assert.IsAssignableFrom<ICliCommand>(Activator.CreateInstance(type))).ToArray();
+        Assert.Equal(commands.Length, commands.Select(command => command.Name).Distinct(StringComparer.Ordinal).Count());
+
+        var result = await Run("--help");
+        Assert.Equal(0, result.ExitCode);
+        foreach (var command in commands.Where(command => command.Usage is not null))
+            Assert.Contains(command.Usage!, result.Output);
+        Assert.Equal(result.Output, (await Run("help", "ignored")).Output);
+    }
+
+    /// <summary>Checks root commands and malformed arguments retain their established exit and error behavior.</summary>
+    [Fact]
+    public async Task RootDispatchPreservesArgumentValidation()
+    {
+        var steps = await Run("steps");
+        Assert.Equal(0, steps.ExitCode);
+        Assert.Contains("Concat", steps.Output);
+        var diagramHelp = await Run("diagram", "--help");
+        Assert.Equal(0, diagramHelp.ExitCode);
+        Assert.Contains("workflow-cli diagram import", diagramHelp.Output);
+        var valid = await Run("validate", Example("hello.json"));
+        Assert.Equal(0, valid.ExitCode);
+        Assert.Contains("Valid: HelloPrototype", valid.Output);
+
+        foreach (var arguments in new[]
+        {
+            new[] { "run" }, new[] { "validate" }, new[] { "steps", "extra" }, new[] { "RUN" }
+        })
+        {
+            var result = await Run(arguments);
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("Error: Usage:", result.Error);
+        }
+        var extra = await Run("validate", Example("hello.json"), "--data", "data.json");
+        Assert.NotEqual(0, extra.ExitCode);
+        Assert.Contains("Unknown or incomplete option: --data", extra.Error);
+    }
+
+    /// <summary>Verifies expression-bound inputs and outputs flow through a complete workflow run.</summary>
     [Fact]
     public async Task RunsWorkflowWithInputsAndOutputs()
     {
@@ -41,6 +90,7 @@ public sealed class CliTests
         Assert.Contains("Hello, BotNexus", result.Error);
     }
 
+    /// <summary>Verifies file steps write and read workflow-provided content using an isolated temporary file.</summary>
     [Fact]
     public async Task ReadsAndWritesFiles()
     {
@@ -63,6 +113,7 @@ public sealed class CliTests
         }
     }
 
+    /// <summary>Ensures malformed workflow definitions return an error instead of appearing valid.</summary>
     [Fact]
     public async Task ReportsInvalidDefinition()
     {
@@ -71,6 +122,7 @@ public sealed class CliTests
         Assert.Contains("Error:", result.Error);
     }
 
+    /// <summary>Checks that external process execution remains blocked unless explicitly enabled.</summary>
     [Fact]
     public async Task ProcessStepRequiresExplicitOptIn()
     {
@@ -94,6 +146,7 @@ public sealed class CliTests
         }
     }
 
+    /// <summary>Runs the shipped process example to keep its opt-in usage aligned with the CLI.</summary>
     [Fact]
     public async Task RunsPackagedProcessExample()
     {
@@ -103,6 +156,7 @@ public sealed class CliTests
         Assert.False(string.IsNullOrWhiteSpace(data.RootElement.GetProperty("version").GetString()));
     }
 
+    /// <summary>Exercises JSON extraction and nested conditional execution together with data bindings.</summary>
     [Fact]
     public async Task ExecutesBuiltInConditionalAndJsonSteps()
     {
@@ -126,6 +180,7 @@ public sealed class CliTests
         finally { File.Delete(path); }
     }
 
+    /// <summary>Ensures a failed workflow assertion produces a nonzero process result.</summary>
     [Fact]
     public async Task AssertionFailureReturnsNonzero()
     {
@@ -142,6 +197,7 @@ public sealed class CliTests
         finally { File.Delete(path); }
     }
 
+    /// <summary>Checks request headers and response handling against an isolated local HTTP server.</summary>
     [Theory]
     [InlineData(200)]
     [InlineData(503)]
@@ -196,6 +252,7 @@ public sealed class CliTests
         finally { File.Delete(path); }
     }
 
+    /// <summary>Ensures a waiting workflow exits when its configured run deadline expires.</summary>
     [Fact]
     public async Task TimesOutWaitingForWorkflow()
     {

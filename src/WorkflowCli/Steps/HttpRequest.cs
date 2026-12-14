@@ -6,26 +6,37 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Steps;
 
+/// <summary>Sends HTTP requests from workflows and exposes successful responses to later steps.</summary>
+/// <param name="settings">Run cancellation shared with the host, so requests stop when the workflow is cancelled.</param>
 [DiagramStep("HTTP request", "Send an HTTP request and read its response.")]
 public sealed class HttpRequest(RunSettings settings) : StepBodyAsync
 {
     private static readonly HttpClient Client = new();
+    /// <summary>Gets or sets the request destination supplied by the workflow.</summary>
     [DiagramInput("Request URL.")]
     public string Url { get; set; } = "";
+    /// <summary>Gets or sets the HTTP method; GET is used when the workflow omits it.</summary>
     [DiagramInput("HTTP method; defaults to GET.")]
     public string Method { get; set; } = "GET";
+    /// <summary>Gets or sets optional request text; an empty value sends no body.</summary>
     [DiagramInput("Optional request body.")]
     public string Body { get; set; } = "";
+    /// <summary>Gets or sets the media type used when a request body is present.</summary>
     [DiagramInput("Content type for a nonempty body.")]
     public string ContentType { get; set; } = "application/json";
+    /// <summary>Gets or sets string-valued request headers, allowing workflow-defined authentication and metadata.</summary>
     [DiagramInput("Object containing string-valued request headers.")]
     public JObject Headers { get; set; } = new();
+    /// <summary>Gets or sets the bounded request deadline in seconds to prevent indefinite waits.</summary>
     [DiagramInput("Timeout in seconds, from 1 through 3600.")]
     public int TimeoutSeconds { get; set; } = 30;
+    /// <summary>Gets the response status for workflow output bindings.</summary>
     [DiagramOutput("HTTP response status code.")]
     public int StatusCode { get; private set; }
+    /// <summary>Gets the response body for workflow output bindings.</summary>
     [DiagramOutput("Response body as text.")]
     public string Response { get; private set; } = "";
+    /// <summary>Sends the request under the run deadline and fails the step on non-success responses.</summary>
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
     {
         if (TimeoutSeconds is < 1 or > 3600)

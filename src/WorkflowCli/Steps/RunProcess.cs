@@ -4,24 +4,34 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Steps;
 
+/// <summary>Runs an explicitly permitted local process so workflows can prototype external tooling.</summary>
+/// <param name="settings">Run policy and cancellation shared with the workflow host.</param>
 [DiagramStep("Run process", "Run an external process; requires --allow-process.")]
 public sealed class RunProcess(RunSettings settings) : StepBodyAsync
 {
+    /// <summary>Gets or sets the executable to start directly, without an implicit shell.</summary>
     [DiagramInput("Executable file name or path.")]
     public string FileName { get; set; } = "";
+    /// <summary>Gets or sets the argument string passed to the executable.</summary>
     [DiagramInput("Command-line arguments.")]
     public string Arguments { get; set; } = "";
+    /// <summary>Gets or sets the process directory; an empty value inherits the CLI directory.</summary>
     [DiagramInput("Working directory; empty uses the current directory.")]
     public string WorkingDirectory { get; set; } = "";
+    /// <summary>Gets or sets the bounded process deadline in seconds.</summary>
     [DiagramInput("Timeout in seconds, from 1 through 3600.")]
     public int TimeoutSeconds { get; set; } = 60;
+    /// <summary>Gets captured standard output for workflow output bindings.</summary>
     [DiagramOutput("Process standard output.")]
     public string StandardOutput { get; private set; } = "";
+    /// <summary>Gets captured standard error for workflow output bindings.</summary>
     [DiagramOutput("Process standard error.")]
     public string StandardError { get; private set; } = "";
+    /// <summary>Gets the process exit code so successful executions can be inspected.</summary>
     [DiagramOutput("Process exit code.")]
     public int ExitCode { get; private set; }
 
+    /// <summary>Enforces process opt-in, captures both streams, and stops the process tree on cancellation.</summary>
     public override async Task<ExecutionResult> RunAsync(IStepExecutionContext context)
     {
         if (!settings.AllowProcess)

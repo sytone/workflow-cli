@@ -9,8 +9,10 @@ using WorkflowCore.Models;
 
 namespace WorkflowCli.Tests;
 
+/// <summary>Tests the draw.io conversion contract and generated library through real workflow execution.</summary>
 public sealed class DiagramTests
 {
+    /// <summary>Checks nested branches, conditions, and additional metadata survive deterministic round trips.</summary>
     [Fact]
     public void RoundTripsDefinitionsIncludingNestedBranchesAndConditions()
     {
@@ -31,6 +33,7 @@ public sealed class DiagramTests
         Assert.Equal(diagram, WorkflowDiagram.Export(workflow));
     }
 
+    /// <summary>Verifies newly drawn untyped connectors become sequential workflow links.</summary>
     [Fact]
     public void ImportsNewShapesAndOrdinaryConnectors()
     {
@@ -45,6 +48,7 @@ public sealed class DiagramTests
         Assert.Equal("a", (string?)result["Steps"]![0]!["Id"]);
     }
 
+    /// <summary>Ensures ambiguous or disconnected workflow edges are rejected rather than guessed.</summary>
     [Fact]
     public void RejectsAmbiguousAndDanglingConnectors()
     {
@@ -59,6 +63,7 @@ public sealed class DiagramTests
             StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>Rejects duplicate workflow identities and XML entity declarations before conversion.</summary>
     [Fact]
     public void RejectsDuplicateStepIdsAndUnsafeXml()
     {
@@ -74,6 +79,7 @@ public sealed class DiagramTests
         Assert.ThrowsAny<Exception>(() => WorkflowDiagram.Import("<!DOCTYPE x [<!ENTITY a SYSTEM 'file:///secret'>]><mxfile>&a;</mxfile>"));
     }
 
+    /// <summary>Checks draw.io's compressed page encoding imports with unchanged workflow semantics.</summary>
     [Fact]
     public void ReadsCompressedDrawIoPages()
     {
@@ -92,6 +98,7 @@ public sealed class DiagramTests
         Assert.True(JToken.DeepEquals(JToken.Parse(workflow), JToken.Parse(WorkflowDiagram.Import(document.ToString()))));
     }
 
+    /// <summary>Prevents decimal metadata from silently losing precision during conversion.</summary>
     [Fact]
     public void PreservesDecimalMetadataOrRejectsLostPrecision()
     {
@@ -102,6 +109,7 @@ public sealed class DiagramTests
         Assert.Throws<ArgumentException>(() => WorkflowDiagram.Export(tooPrecise));
     }
 
+    /// <summary>Checks library templates cover built-in steps and supported primitives and can be imported.</summary>
     [Fact]
     public void GeneratedLibraryContainsAllBuiltInStepsAndCanBeImported()
     {
@@ -133,6 +141,7 @@ public sealed class DiagramTests
         Assert.Equal("{}", definition["Steps"]![0]!["Inputs"]!.ToString(Formatting.None));
     }
 
+    /// <summary>Exercises CLI library, export, validation, import, overwrite protection, and workflow execution.</summary>
     [Fact]
     public async Task CommandsExportImportAndExecuteHelloWorkflow()
     {
@@ -170,6 +179,7 @@ public sealed class DiagramTests
         }
     }
 
+    /// <summary>Verifies a nested Workflow Core branch still executes after diagram conversion.</summary>
     [Fact]
     public async Task NestedControlFlowStillRunsAfterConversion()
     {
@@ -194,10 +204,12 @@ public sealed class DiagramTests
         finally { File.Delete(path); }
     }
 
+    /// <summary>Runs a workflow assembled from generated shapes to validate the authoring path end to end.</summary>
     [Fact]
     public async Task WorkflowCreatedFromLibraryShapesRuns()
     {
         var entries = JArray.Parse(XElement.Parse(DiagramLibrary.Generate()).Value);
+        // Simulate configuring a generated palette shape without requiring an interactive draw.io session.
         XElement Shape(string type, string id, string inputs, string outputs)
         {
             var shape = entries.Select(entry => XDocument.Parse((string)entry["xml"]!)
@@ -227,6 +239,7 @@ public sealed class DiagramTests
         finally { File.Delete(path); }
     }
 
+    /// <summary>Runs the CLI in a separate process to verify the same boundary used by real users.</summary>
     private static async Task<(int ExitCode, string Output, string Error)> Run(params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
@@ -244,6 +257,7 @@ public sealed class DiagramTests
         return (process.ExitCode, await output, await error);
     }
 
+    /// <summary>Creates a minimal marked draw.io shape for focused graph validation cases.</summary>
     private static XElement Step(string id, string type) =>
         new("object", new XAttribute("id", id), new XAttribute("label", type),
             new XAttribute("workflowKind", "step"),
@@ -251,6 +265,7 @@ public sealed class DiagramTests
             new XAttribute("workflowProperties", "{}"), new XAttribute("workflowInputs", "{}"),
             new XElement("mxCell", new XAttribute("vertex", "1"), new XAttribute("parent", "1")));
 
+    /// <summary>Creates an ordinary connector so tests can exercise inferred sequential links.</summary>
     private static XElement Edge(string id, string source, string target) =>
         new("mxCell", new XAttribute("id", id), new XAttribute("edge", "1"),
             new XAttribute("source", source), new XAttribute("target", target));

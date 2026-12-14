@@ -4,6 +4,7 @@ using Newtonsoft.Json.Linq;
 
 namespace WorkflowCli;
 
+/// <summary>Formats workflow definitions for inspection without executing their steps or expressions.</summary>
 public static class WorkflowPreview
 {
     private static readonly Dictionary<string, string> Descriptions = new(StringComparer.Ordinal)
@@ -26,6 +27,7 @@ public static class WorkflowPreview
         ["Delay"] = "Wait before continuing."
     };
 
+    /// <summary>Builds a readable preview and retains the full JSON so users can review details before running.</summary>
     public static string Describe(string json)
     {
         var source = JObject.Parse(json);
@@ -43,6 +45,7 @@ public static class WorkflowPreview
         return result.ToString();
     }
 
+    /// <summary>Recursively displays step bindings and nested branches without claiming they execute in list order.</summary>
     private static void AddSteps(StringBuilder result, JArray steps, string indent)
     {
         foreach (var item in steps)
