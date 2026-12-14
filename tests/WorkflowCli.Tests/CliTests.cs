@@ -88,13 +88,29 @@ public sealed class CliTests
                 Assert.True(JToken.DeepEquals(
                     JObject.Parse((string)shape.Attribute("workflowInputMetadata")!),
                     JObject.Parse(entry.GetProperty("inputs").GetRawText())));
+                Assert.True(JToken.DeepEquals(
+                    JObject.Parse((string)shape.Attribute("workflowOutputMetadata")!),
+                    JObject.Parse(entry.GetProperty("outputs").GetRawText())));
+                Assert.Equal(shape.Attribute("workflowBranches") is not null,
+                    entry.GetProperty("supportsBranches").GetBoolean());
             }
             using var workflow = JsonDocument.Parse(await client.GetStringAsync("api/workflow", timeout.Token));
-            Assert.Equal("HelloPrototype", workflow.RootElement.GetProperty("workflow").GetProperty("Id").GetString());
+            using var definition = JsonDocument.Parse(workflow.RootElement.GetProperty("workflowJson").GetString()!);
+            Assert.Equal("HelloPrototype", definition.RootElement.GetProperty("Id").GetString());
+            Assert.Equal(await File.ReadAllTextAsync(Example("hello.json"), timeout.Token),
+                workflow.RootElement.GetProperty("workflowJson").GetString());
             Assert.Equal("hello.json", workflow.RootElement.GetProperty("fileName").GetString());
-            Assert.Contains("<html", await client.GetStringAsync("", timeout.Token), StringComparison.OrdinalIgnoreCase);
+            var html = await client.GetStringAsync("", timeout.Token);
+            Assert.Contains("<html", html, StringComparison.OrdinalIgnoreCase);
+            var script = System.Text.RegularExpressions.Regex.Match(html, "src=\"(?<path>\\.[^\"]+\\.js)\"");
+            Assert.True(script.Success, "The packaged editor did not reference a relative JavaScript bundle.");
+            Assert.NotEmpty(await client.GetStringAsync(script.Groups["path"].Value, timeout.Token));
+            Assert.Contains("MIT", await client.GetStringAsync("THIRD-PARTY-NOTICES.txt", timeout.Token));
             Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(new Uri(address, "/api/catalog"), timeout.Token)).StatusCode);
             Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.PostAsync("api/catalog", null, timeout.Token)).StatusCode);
+            using var spoofed = new HttpRequestMessage(HttpMethod.Get, new Uri(address, "api/catalog"));
+            spoofed.Headers.Host = "example.invalid";
+            Assert.False((await client.SendAsync(spoofed, timeout.Token)).IsSuccessStatusCode);
         }
         finally
         {

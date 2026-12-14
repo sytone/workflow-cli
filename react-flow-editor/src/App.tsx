@@ -1,0 +1,354 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Background, Controls, ReactFlow, useNodesState, type Connection, type Edge, type Node } from '@xyflow/react';
+import { addLink, addStep, changeLink, getStep, inspectWorkflow, mutate, parseJson, removeStep, replaceStep, type JsonObject, type Link } from './model';
+import { applyBindings, createBindingDraft, type BindingDraft } from './bindings';
+import { reconcileNodes } from './layout';
+
+/** Metadata is supplied by the CLI, not duplicated in the frontend. */
+interface CatalogStep {
+  /** Assembly-qualified type serialized when adding the step. */
+  type: string;
+  /** Human-readable name shown in the palette. */
+  label: string;
+  /** CLI-provided explanation of the step's purpose. */
+  description: string;
+  /** Input names and descriptions used to construct binding controls. */
+  inputs: Record<string, unknown>;
+  /** Output property names and descriptions used as binding guidance. */
+  outputs: Record<string, unknown>;
+  /** Whether the catalog allows creating a nested Do branch. */
+  supportsBranches: boolean;
+}
+/** The current details panel target, independent of graph layout. */
+type Selection =
+  | {
+    /** Distinguishes step selection from other detail targets. */
+    kind: 'step';
+    /** Workflow Core identifier of the selected step. */
+    id: string;
+  }
+  | {
+    /** Distinguishes connection selection from other detail targets. */
+    kind: 'link';
+    /** Selected semantic connection, excluding visual branch connectors. */
+    link: Link;
+  }
+  | {
+    /** Selects workflow metadata instead of a graph element. */
+    kind: 'workflow';
+  };
+const empty: JsonObject = { Id: 'NewWorkflow', Version: 1, Steps: [] };
+/** Format model values for review and editing without changing their meaning. */
+const pretty = (value: unknown) => JSON.stringify(value, null, 2);
+/** Derive an unambiguous React Flow edge key from its semantic endpoints. */
+const linkId = (link: Link) => JSON.stringify([link.kind, link.source, link.target]);
+/** Present thrown values in the editor's visible error area. */
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const emptyMetadata: Record<string, unknown> = {};
+/** Check that catalog metadata can be safely enumerated as an object. */
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Expression strings are edited naturally; other JSON values remain editable as JSON. */
+function bindingText(value: string): {
+  /** Text presented in the binding control without JSON quoting for strings. */
+  text: string;
+  /** Whether edits should be encoded as a string expression. */
+  expression: boolean;
+} {
+  try {
+    const parsed = parseJson(value);
+    if (typeof parsed === 'string') return { text: parsed, expression: true };
+  } catch { /* Keep incomplete JSON visible until it is corrected. */ }
+  return { text: value, expression: false };
+}
+
+/** The local editor never sends workflow data to the server. */
+export default function App() {
+  const [workflow, setWorkflow] = useState<JsonObject>(empty);
+  const [fileName, setFileName] = useState('workflow.json');
+  const [modified, setModified] = useState(false);
+  const [catalog, setCatalog] = useState<CatalogStep[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [catalogStatus, setCatalogStatus] = useState('Loading step catalog…');
+  const [selection, setSelection] = useState<Selection>({ kind: 'workflow' });
+  const [draft, setDraft] = useState('');
+  const [originalDraft, setOriginalDraft] = useState('');
+  const [bindingDraft, setBindingDraft] = useState<BindingDraft | null>(null);
+  const [bindingBase, setBindingBase] = useState<BindingDraft | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [scopeKey, setScopeKey] = useState('root');
+  const [selectedType, setSelectedType] = useState('');
+  const [stepId, setStepId] = useState('');
+  const [target, setTarget] = useState('');
+  const [expression, setExpression] = useState('"true"');
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const graph = useMemo(() => inspectWorkflow(workflow), [workflow]);
+  const dirty = draft !== originalDraft;
+  const bindingsDirty = bindingDraft !== null && JSON.stringify(bindingDraft) !== JSON.stringify(bindingBase);
+  const selectedStep = selection.kind === 'step' ? graph.steps.find(s => s.id === selection.id) : undefined;
+  const stepMetadata = catalog.find(item => item.type === selectedStep?.step.StepType);
+  const selectedLink = selection.kind === 'link' ? graph.links.find(l => linkId(l) === linkId(selection.link)) : undefined;
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  useEffect(() => {
+    /** Ask the browser to warn before leaving with applied or unapplied edits. */
+    const warn = (event: BeforeUnloadEvent) => { if (modified || dirty || bindingsDirty) event.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [modified, dirty, bindingsDirty]);
+
+  /** Network access is restricted to the two relative, read-only host endpoints. */
+  useEffect(() => {
+    let active = true;
+    /** Load catalog metadata and original workflow text from the local host. */
+    async function load() {
+      try {
+        const response = await fetch('api/catalog', { signal: AbortSignal.timeout(8000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = parseJson(await response.text()) as {
+          /** Catalog entries supplied by the CLI, if present. */
+          steps?: CatalogStep[];
+        };
+        if (!Array.isArray(payload?.steps) || payload.steps.some(s => !s || typeof s.type !== 'string' || typeof s.label !== 'string' || typeof s.description !== 'string' || typeof s.supportsBranches !== 'boolean')) throw new Error('Invalid catalog response.');
+        if (active) { setCatalog(payload.steps); setSelectedType(payload.steps[0]?.type ?? ''); setCatalogStatus(payload.steps.length ? '' : 'The CLI catalog is empty.'); }
+      } catch (e) { if (active) setCatalogStatus(`Catalog unavailable: ${message(e)}. You can still edit existing JSON.`); }
+      try {
+        const response = await fetch('api/workflow', { signal: AbortSignal.timeout(8000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = parseJson(await response.text()) as {
+          /** Original JSON text, or null when no workflow was supplied. */
+          workflowJson?: unknown;
+          /** Suggested source filename for the download. */
+          fileName?: unknown;
+        };
+        if (!payload || !Object.hasOwn(payload, 'workflowJson') || (payload.workflowJson !== null && typeof payload.workflowJson !== 'string')) throw new Error('Expected workflowJson as a JSON text string or null.');
+        if (payload.workflowJson !== null) {
+          const parsed = parseJson(payload.workflowJson as string);
+          inspectWorkflow(parsed);
+          if (active) { setWorkflow(parsed as JsonObject); setFileName(typeof payload.fileName === 'string' ? payload.fileName : 'workflow.json'); setNotice('Loaded the workflow supplied by the CLI.'); }
+        }
+      } catch (e) { if (active) setError(`Host workflow not loaded: ${message(e)}. Open a JSON file instead.`); }
+      if (active) setLoading(false);
+    }
+    void load();
+    return () => { active = false; };
+  }, []);
+
+  /** Refresh labels without replacing positions of surviving nodes. */
+  useEffect(() => {
+    if (loading) return;
+    setNodes(previous => reconcileNodes(graph, previous));
+  }, [graph, loading, setNodes]);
+  useEffect(() => {
+    let value: unknown;
+    if (selection.kind === 'step' && selectedStep) value = selectedStep.step;
+    else if (selection.kind === 'workflow') {
+      const metadata = { ...workflow };
+      delete metadata.Steps;
+      value = metadata;
+    } else value = undefined;
+    const text = value === undefined ? '' : pretty(value);
+    setDraft(text); setOriginalDraft(text);
+  }, [workflow, selection, selectedStep]);
+  useEffect(() => {
+    if (!selectedStep) { setBindingDraft(null); setBindingBase(null); return; }
+    const next = createBindingDraft(selectedStep.step, record(stepMetadata?.inputs) ? stepMetadata.inputs : emptyMetadata);
+    setBindingDraft(next); setBindingBase(next);
+  }, [selectedStep, stepMetadata]);
+
+  /** Prevent navigation or graph operations from silently discarding either draft. */
+  const guard = useCallback(() => !(dirty || bindingsDirty) || window.confirm('Discard unapplied JSON or binding changes?'), [dirty, bindingsDirty]);
+  /** Operations report errors and commit atomically after model validation. */
+  const perform = (operation: () => JsonObject) => {
+    if (!guard()) return false;
+    try { setWorkflow(operation()); setModified(true); setError(''); setNotice(''); return true; } catch (e) { setError(message(e)); return false; }
+  };
+  /** Change the details target only after resolving pending drafts. */
+  const choose = (next: Selection) => { if (guard()) { setSelection(next); setError(''); } };
+  const edges: Edge[] = graph.links.map(link => ({
+    id: linkId(link), source: link.source, target: link.target,
+    label: link.kind === 'next' ? 'NextStepId' : `Select: ${pretty(link.expression)}`,
+    type: 'smoothstep', animated: link.kind === 'select',
+    style: { stroke: link.kind === 'select' ? '#b55c16' : '#275ab0', strokeWidth: 2 },
+    data: { link },
+  }));
+  for (const scope of graph.scopes) {
+    if (!scope.parent) continue;
+    const parent = graph.steps.find(step => JSON.stringify(step.path) === JSON.stringify(scope.parent));
+    const entry = graph.steps.find(step => step.scope === scope.key);
+    if (parent && entry) edges.push({ id: `branch:${scope.key}`, source: parent.id, target: entry.id, label: `Do branch ${scope.branch! + 1}`, selectable: false, style: { stroke: '#627083', strokeDasharray: '5 5' } });
+  }
+  /** Translate a dragged connection into an unconditional Workflow Core link. */
+  const connect = (connection: Connection) => {
+    if (connection.source && connection.target) perform(() => addLink(workflow, connection.source!, connection.target!, 'next'));
+  };
+  /** Validate and apply the complete step or workflow metadata JSON draft. */
+  const applyDraft = () => {
+    if (bindingsDirty) { setError('Apply or discard binding changes before applying JSON.'); return; }
+    try {
+      const value = parseJson(draft);
+      if (selection.kind === 'step' && selectedStep) {
+        setWorkflow(replaceStep(workflow, selectedStep.path, value));
+      } else if (selection.kind === 'workflow') {
+        if (!value || typeof value !== 'object' || Array.isArray(value) || 'Steps' in value) throw new Error('Metadata must be an object without a Steps property.');
+        const metadata = value as JsonObject;
+        const copy: JsonObject = {};
+        let inserted = false;
+        for (const key of Object.keys(workflow)) {
+          if (key === 'Steps') { Object.defineProperty(copy, key, { value: workflow.Steps, enumerable: true, writable: true, configurable: true }); inserted = true; }
+          else if (Object.hasOwn(metadata, key)) Object.defineProperty(copy, key, { value: metadata[key], enumerable: true, writable: true, configurable: true });
+        }
+        for (const key of Object.keys(metadata)) if (!Object.hasOwn(copy, key)) Object.defineProperty(copy, key, { value: metadata[key], enumerable: true, writable: true, configurable: true });
+        if (!inserted) copy.Steps = workflow.Steps;
+        inspectWorkflow(copy);
+        setWorkflow(copy);
+      }
+      setModified(true);
+      setError(''); setNotice('JSON changes applied.');
+    } catch (e) { setError(message(e)); }
+  };
+  /** Apply structured binding changes only when the JSON draft is clean. */
+  const applyBindingDraft = () => {
+    if (!selectedStep || !bindingDraft || !bindingBase) return;
+    if (dirty) { setError('Apply or discard JSON changes before applying bindings.'); return; }
+    try {
+      setWorkflow(applyBindings(workflow, selectedStep.path, selectedStep.step, bindingBase, bindingDraft));
+      setModified(true); setError(''); setNotice('Binding changes applied.');
+    } catch (e) { setError(message(e)); }
+  };
+  /** Replace the current workflow with a locally chosen, strictly parsed file. */
+  const openFile = async (file: File) => {
+    if (!guard()) return;
+    if (modified && !window.confirm('Discard workflow changes that have not been downloaded?')) return;
+    try {
+      const parsed = parseJson(await file.text());
+      inspectWorkflow(parsed);
+      setNodes([]); setWorkflow(parsed as JsonObject); setModified(false); setFileName(file.name); setSelection({ kind: 'workflow' }); setScopeKey('root'); setError(''); setNotice(`Opened ${file.name}. The original file is untouched.`);
+    } catch (e) { setError(`Could not open ${file.name}: ${message(e)}`); }
+  };
+  /** Request a browser download without writing to the original source file. */
+  const save = () => {
+    if (dirty || bindingsDirty) { setError('Apply or discard the JSON or binding draft before downloading.'); return; }
+    try {
+      inspectWorkflow(workflow);
+      const blob = new Blob([`${pretty(workflow)}\n`], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = fileName.replace(/\.json$/i, '') + '.edited.json'; anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setError(''); setNotice('Download requested; check your browser downloads. Your original was not changed.');
+    } catch (e) { setError(message(e)); }
+  };
+  const paletteItem = catalog.find(s => s.type === selectedType);
+  const canBranch = selectedStep && catalog.find(s => s.type === selectedStep.step.StepType)?.supportsBranches;
+  const scopes = graph.scopes;
+
+  if (loading) return <div className="loading" role="status">Loading local workflow editor…</div>;
+  return <div className="app">
+    <header>
+      <div><h1>Workflow editor</h1><p>Local Workflow Core JSON · {fileName}{modified ? ' · unsaved changes' : ''}</p></div>
+      <div className="toolbar">
+        <input ref={fileInput} type="file" accept=".json,application/json" hidden onChange={e => { const file = e.target.files?.[0]; if (file) void openFile(file); e.target.value = ''; }} />
+        <button onClick={() => fileInput.current?.click()}>Open JSON</button>
+        <button onClick={save}>Download JSON</button>
+      </div>
+    </header>
+    <div className="messages" aria-live="polite">
+      {error && <p className="error" role="alert">{error}</p>}
+      {notice && <p className="notice">{notice}</p>}
+      {catalogStatus && <p>{catalogStatus}</p>}
+    </div>
+    <main>
+      <aside className="panel palette">
+        <h2>Add a step</h2>
+        <label>Scope<select value={scopes.some(s => s.key === scopeKey) ? scopeKey : 'root'} onChange={e => setScopeKey(e.target.value)}>{scopes.map(s => <option key={s.key} value={s.key}>{s.label}</option>)}</select></label>
+        <label>Step type<select value={selectedType} onChange={e => setSelectedType(e.target.value)}>{catalog.map(s => <option key={s.type} value={s.type}>{s.label}</option>)}</select></label>
+        {paletteItem && <p>{paletteItem.description}<br /><small>{paletteItem.type}</small></p>}
+        <label>New step ID<input value={stepId} onChange={e => setStepId(e.target.value)} placeholder="Unique step ID" /></label>
+        <button disabled={!paletteItem || !stepId.trim()} onClick={() => {
+          const scope = scopes.find(s => s.key === scopeKey) ?? scopes[0];
+          if (!paletteItem) return;
+          perform(() => addStep(workflow, scope, { Id: stepId, StepType: paletteItem.type }));
+        }}>Add to scope</button>
+        <hr />
+        <h2>Connections</h2>
+        <p>Drag between handles to add a NextStepId. Select an edge to reconnect or remove it. Conditional connections can be added below.</p>
+        <label>Source<select value={selectedStep?.id ?? ''} onChange={e => choose(e.target.value ? { kind: 'step', id: e.target.value } : { kind: 'workflow' })}><option value="">Select a step</option>{graph.steps.map(s => <option key={s.id} value={s.id}>{s.id}</option>)}</select></label>
+        <label>Target<select value={target} onChange={e => setTarget(e.target.value)}><option value="">Select a step</option>{graph.steps.filter(s => !selectedStep || s.scope === selectedStep.scope).map(s => <option key={s.id} value={s.id}>{s.id}</option>)}</select></label>
+        <label>Condition value (JSON)<input value={expression} onChange={e => setExpression(e.target.value)} /></label>
+        <button disabled={!selectedStep || !target} onClick={() => selectedStep && perform(() => addLink(workflow, selectedStep.id, target, 'select', parseJson(expression)))}>Add conditional link</button>
+      </aside>
+      <section className="canvas" aria-label="Workflow diagram">
+        <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onConnect={connect}
+          onNodeClick={(_, node) => choose({ kind: 'step', id: node.id })}
+          onEdgeClick={(_, edge) => { const link = graphRef.current.links.find(l => linkId(l) === edge.id); if (link) choose({ kind: 'link', link }); }}
+          onPaneClick={() => choose({ kind: 'workflow' })} deleteKeyCode={null} fitView>
+          <Background /><Controls />
+        </ReactFlow>
+        {!graph.steps.length && <div className="canvas-empty">Add a step or open a workflow to begin.</div>}
+      </section>
+      <aside className="panel details">
+        <div className="details-heading"><h2>{selectedStep ? `Step: ${selectedStep.id}` : selectedLink ? 'Connection' : 'Workflow metadata'}</h2><button onClick={() => choose({ kind: 'workflow' })}>Workflow</button></div>
+        {selectedLink ? <>
+          <p><strong>{selectedLink.source}</strong> → <strong>{selectedLink.target}</strong></p>
+          <p>{selectedLink.kind === 'next' ? 'NextStepId' : `SelectNextStep: ${pretty(selectedLink.expression)}`}</p>
+          <label>New target<select value={target} onChange={e => setTarget(e.target.value)}><option value="">Select a step</option>{graph.steps.filter(s => s.scope === graph.steps.find(x => x.id === selectedLink.source)?.scope).map(s => <option key={s.id} value={s.id}>{s.id}</option>)}</select></label>
+          <button disabled={!target} onClick={() => { if (perform(() => changeLink(workflow, selectedLink, target))) setSelection({ kind: 'link', link: { ...selectedLink, target } }); }}>Reconnect</button>
+          <button className="danger" onClick={() => { if (perform(() => changeLink(workflow, selectedLink, null))) setSelection({ kind: 'workflow' }); }}>Remove connection</button>
+        </> : <>
+          {selectedStep && bindingDraft && <>
+            <section className="bindings" aria-label="Step bindings">
+              <h3>Step bindings {bindingsDirty && '(unapplied changes)'}</h3>
+              <p>Expressions are text; other values are edited as JSON. Unknown input bindings stay unchanged.</p>
+              {!stepMetadata && <p>Catalog metadata is unavailable for this step type. Edit inputs in JSON; existing outputs are still listed below.</p>}
+              <h4>Inputs</h4>
+              {!bindingDraft.inputsAvailable ? <p>Inputs is not an object. Edit this section in JSON to preserve its content.</p> :
+                bindingDraft.inputs.length === 0 ? <p>No catalog inputs are available.</p> :
+                  bindingDraft.inputs.map((field, index) => {
+                    const display = bindingText(field.value);
+                    return <div className="binding-field" key={field.name}>
+                      <label className="check"><input type="checkbox" checked={field.enabled} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, enabled: e.target.checked } : item) })} /> Set {field.name}</label>
+                      {field.description && <p>{field.description}</p>}
+                      <label>{field.name} {display.expression ? 'expression' : 'JSON value'}<input value={display.text} disabled={dirty || !field.enabled} onChange={e => setBindingDraft({ ...bindingDraft, inputs: bindingDraft.inputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
+                    </div>;
+                  })}
+              <h4>Outputs</h4>
+              <p>Output keys are destination data keys; expressions specify what to write, such as <code>step.Result</code>.</p>
+              {record(stepMetadata?.outputs) && Object.entries(stepMetadata.outputs).map(([name, description]) => <p key={name}><strong>{name}</strong>: {typeof description === 'string' ? description : ''}</p>)}
+              {!bindingDraft.outputsAvailable ? <p>Outputs is not an object. Edit this section in JSON to preserve its content.</p> : <>
+                {bindingDraft.outputs.map((field, index) => {
+                  const display = bindingText(field.value);
+                  return <div className="binding-field" key={index}>
+                    <label>Output {index + 1} destination data key<input value={field.key} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, key: e.target.value } : item) })} /></label>
+                    <label>Output {index + 1} {display.expression ? 'expression' : 'JSON value'}<input value={display.text} disabled={dirty} onChange={e => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.map((item, i) => i === index ? { ...item, value: display.expression ? JSON.stringify(e.target.value) : e.target.value } : item) })} /></label>
+                    <button disabled={dirty} onClick={() => setBindingDraft({ ...bindingDraft, outputs: bindingDraft.outputs.filter((_, i) => i !== index) })}>Remove output {index + 1}</button>
+                  </div>;
+                })}
+                <button disabled={dirty} onClick={() => setBindingDraft({ ...bindingDraft, outputs: [...bindingDraft.outputs, { key: '', value: '""' }] })}>Add output binding</button>
+              </>}
+              {dirty && <p>Apply or discard the JSON draft to edit bindings.</p>}
+              {bindingsDirty && <p>Apply or discard the binding draft before editing JSON, downloading, or changing selection.</p>}
+              <div className="row"><button onClick={applyBindingDraft} disabled={!bindingsDirty || dirty}>Apply bindings</button><button onClick={() => setBindingDraft(bindingBase)} disabled={!bindingsDirty}>Discard bindings</button></div>
+            </section>
+          </>}
+          <p>{selectedStep ? 'Edit the complete step, including bindings and custom fields. IDs cannot be renamed.' : 'Edit all workflow properties except Steps. Step order and branch scopes are retained.'}</p>
+          <label htmlFor="json-editor">JSON {dirty && '(unapplied changes)'}</label>
+          <textarea id="json-editor" spellCheck={false} value={draft} disabled={bindingsDirty} onChange={e => setDraft(e.target.value)} />
+          <div className="row"><button onClick={applyDraft} disabled={!dirty || bindingsDirty}>Apply JSON</button><button onClick={() => setDraft(originalDraft)} disabled={!dirty}>Discard draft</button></div>
+          {selectedStep && <>
+            <p>Scope: {selectedStep.scope}. The first step in each scope is its entry; deleting or reordering it changes execution.</p>
+            <button disabled={!canBranch} title={!canBranch ? 'Only catalog steps marked as branch-capable can add a Do branch.' : ''} onClick={() => perform(() => mutate(workflow, copy => { const step = getStep(copy, selectedStep.path); if (!('Do' in step)) step.Do = []; (step.Do as unknown[][]).push([]); }))}>Add empty Do branch</button>
+            <button className="danger" onClick={() => {
+              if (!window.confirm(`Delete ${selectedStep.id}? The first step in a scope is its entry point.`)) return;
+              if (!guard()) return;
+              try { setWorkflow(removeStep(workflow, selectedStep.id)); setModified(true); setSelection({ kind: 'workflow' }); setError(''); } catch (e) { setError(message(e)); }
+            }}>Delete isolated step</button>
+          </>}
+        </>}
+      </aside>
+    </main>
+    <footer>Download creates a new file. Validate and run it using <code>workflow-cli validate &lt;file&gt;</code> and <code>workflow-cli run &lt;file&gt;</code>. Layout is not saved. Only open trusted workflows. <a href="./THIRD-PARTY-NOTICES.txt">Third-party notices</a>.</footer>
+  </div>;
+}

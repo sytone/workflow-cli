@@ -1,0 +1,51 @@
+:root { font-family: system-ui, sans-serif; color: #172436; background: #f3f6fa; font-size: 14px; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; border: 1px solid #aebdd0; border-radius: 5px; background: white; color: #17345b; padding: 8px 11px; }
+button:hover:enabled { background: #e5efff; }
+button:disabled { opacity: .48; cursor: not-allowed; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #3376d8; outline-offset: 1px; }
+h1 { margin: 0; font-size: 21px; }
+h2 { font-size: 16px; margin: 0 0 10px; }
+p { line-height: 1.45; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 13px 20px; background: #142b48; color: white; }
+header p { margin: 3px 0 0; color: #d3e2f5; }
+.toolbar, .row, .details-heading { display: flex; gap: 8px; align-items: center; }
+.details-heading { justify-content: space-between; }
+.app { min-height: 100vh; display: flex; flex-direction: column; }
+.messages p { margin: 0; padding: 9px 20px; background: #fff3d4; }
+.messages .error { background: #ffe4e4; color: #8d1515; }
+.messages .notice { background: #e5f7ea; color: #145c29; }
+main { flex: 1; min-height: 650px; display: grid; grid-template-columns: 260px minmax(320px, 1fr) 340px; }
+.panel { padding: 17px; background: white; overflow: auto; }
+.palette { border-right: 1px solid #d5deea; }
+.details { border-left: 1px solid #d5deea; display: flex; flex-direction: column; gap: 8px; }
+.panel p { color: #475a70; margin: 5px 0 12px; overflow-wrap: anywhere; }
+.panel label { display: block; font-weight: 600; margin: 10px 0 5px; }
+input, select, textarea { display: block; width: 100%; padding: 8px; border: 1px solid #aebdd0; border-radius: 4px; background: white; color: #172436; margin-top: 5px; }
+textarea { min-height: 280px; flex: 1; resize: vertical; font: 12px/1.5 ui-monospace, Consolas, monospace; tab-size: 2; }
+.panel button { margin: 5px 4px 5px 0; }
+.bindings { border-bottom: 1px solid #d5deea; padding-bottom: 12px; }
+.bindings h3, .bindings h4 { margin: 12px 0 6px; }
+.binding-field { padding: 8px; margin: 8px 0; background: #f3f6fa; border-radius: 4px; }
+.panel label.check { display: flex; align-items: center; gap: 7px; }
+.check input { width: auto; margin: 0; }
+.danger { color: #a02222; border-color: #dfabab; }
+hr { border: 0; border-top: 1px solid #d5deea; margin: 20px 0; }
+.canvas { position: relative; min-height: 550px; background: #f7faff; }
+.canvas-empty { position: absolute; top: 20px; left: 20px; padding: 10px; background: #fff; pointer-events: none; }
+.react-flow__node { font-size: 12px; }
+.react-flow__edge-text { font-size: 11px; }
+footer { background: #e6edf6; padding: 12px 20px; }
+.loading { padding: 30px; }
+@media (max-width: 1000px) {
+  main { grid-template-columns: 230px minmax(300px, 1fr); }
+  .details { grid-column: 1 / -1; border-top: 1px solid #d5deea; }
+  textarea { min-height: 220px; }
+}
+@media (max-width: 650px) {
+  header { align-items: flex-start; flex-direction: column; }
+  main { display: flex; flex-direction: column; }
+  .canvas { height: 500px; min-height: 500px; }
+}

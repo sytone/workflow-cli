@@ -3,13 +3,14 @@
 A local, single-run Workflow Core JSON runner for prototyping BotNexus workflows.
 It uses `WorkflowCore.DSL` and the real Workflow Core engine, not a separate
 workflow interpreter. Requires the .NET 10 SDK to build and the .NET 10 runtime
-to run.
+to run. Building also requires Node.js and npm for the local visual editor.
 
 ## Quick start
 
 From this directory:
 
 ```powershell
+npm ci --prefix react-flow-editor
 dotnet run --project src\WorkflowCli -- run examples\hello.json --data examples\hello-data.json
 dotnet run --project src\WorkflowCli -- validate examples\hello.json
 dotnet run --project src\WorkflowCli -- steps
@@ -35,6 +36,7 @@ workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--a
 workflow-cli validate <workflow.json>
 workflow-cli steps
 workflow-cli tui [--timeout <seconds>] [--allow-process]
+workflow-cli editor [workflow.json] [--no-browser]
 workflow-cli diagram new <diagram.drawio> <workflow-id> [--force]
 workflow-cli diagram library <library.xml> [--force]
 workflow-cli diagram edit <diagram.drawio> <library.xml> [--editor <executable>] [--force]
@@ -47,6 +49,34 @@ Root commands live in `src\WorkflowCli\Commands`. To add one, implement
 `ICliCommand` in this assembly with a unique, case-sensitive name, usage text,
 help order, and a public parameterless constructor. The CLI discovers commands
 and builds its help text automatically; it does not load external plugins.
+
+### Visual workflow editor
+
+Run `workflow-cli editor examples\hello.json` to open the local React Flow
+editor. Use `--no-browser` to print the local URL without opening a browser, or
+omit the workflow path to start without a file. The editor loads and downloads
+Workflow Core JSON; downloading does not overwrite the original file. Validate
+and run the downloaded definition using the normal `validate` and `run`
+commands.
+
+The canvas displays steps, sequential and conditional connections, and nested
+`Do` branches. Select a step to edit bindings using catalog-driven controls or
+edit its full JSON; add steps from the catalog to the workflow or an existing
+branch. Existing cross-scope links are displayed, but creating or reconnecting
+them is disabled.
+Layout is retained during the session but not saved. To avoid silently
+changing data, the editor rejects duplicate JSON keys, numbers that JavaScript
+cannot preserve exactly, and other ambiguous or invalid structures. Newly added
+steps have only an ID and type until configured. Downloading does not validate
+the workflow; validate it before running.
+
+The CLI serves the bundled editor and step catalog only on loopback, at a
+random session URL. Keep that URL private and stop the editor with Ctrl+C.
+The palette, descriptions, and binding guidance come from the same reflected
+step metadata as the diagram library. Rebuilding the CLI automatically builds
+the editor; after changing frontend dependencies, run
+`npm ci --prefix react-flow-editor` first. The .NET tool includes the compiled
+editor and does not require Node.js at runtime.
 
 ### draw.io diagrams
 

@@ -19,4 +19,14 @@
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
+  <Target Name="BuildVisualEditor" BeforeTargets="AssignTargetPaths">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\..\react-flow-editor" Command="npm run build" />
+    <ItemGroup>
+      <_EditorAsset Include="$(MSBuildProjectDirectory)\..\..\react-flow-editor\dist\**\*" />
+      <EmbeddedResource Include="@(_EditorAsset)">
+        <LogicalName>WorkflowCli.Editor/%(_EditorAsset.RecursiveDir)%(_EditorAsset.Filename)%(_EditorAsset.Extension)</LogicalName>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
+
 </Project>
