@@ -84,6 +84,10 @@ public sealed class CliTests
                 .Select(entry => XDocument.Parse((string)entry["xml"]!).Descendants("object").Single())
                 .ToArray();
             Assert.Equal(shapes.Length, entries.Length);
+            Assert.Equal("if", entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.If, WorkflowCore").GetProperty("controlFlow").GetString());
+            Assert.Equal("sequence", entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.Sequence, WorkflowCore").GetProperty("controlFlow").GetString());
+            Assert.Equal("while", entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.While, WorkflowCore").GetProperty("controlFlow").GetString());
+            Assert.Equal("foreach", entries.Single(item => item.GetProperty("type").GetString() == "WorkflowCore.Primitives.Foreach, WorkflowCore").GetProperty("controlFlow").GetString());
             foreach (var shape in shapes)
             {
                 var type = (string)shape.Attribute("workflowType")!;
@@ -170,6 +174,48 @@ public sealed class CliTests
         using var data = JsonDocument.Parse(result.Output);
         Assert.Equal("Hello, BotNexus", data.RootElement.GetProperty("greeting").GetString());
         Assert.Contains("Hello, BotNexus", result.Error);
+    }
+
+    /// <summary>Confirms If branches are all true paths and Sequence branches are not ordered barriers.</summary>
+    [Fact]
+    public async Task ControlFlowBranchesMatchEditorExplanations()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"workflow-cli-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, """
+                {"Id":"BranchSemantics","Version":1,"Steps":[
+                  {"Id":"true","StepType":"WorkflowCore.Primitives.If, WorkflowCore","Inputs":{"Condition":"true"},"Do":[
+                    [{"Id":"true1","StepType":"WorkflowCli.Steps.Log, WorkflowCli","Inputs":{"Message":"\"TRUE_ONE\""}}],
+                    [{"Id":"true2","StepType":"WorkflowCli.Steps.Log, WorkflowCli","Inputs":{"Message":"\"TRUE_TWO\""}}]
+                  ],"NextStepId":"false"},
+                  {"Id":"false","StepType":"WorkflowCore.Primitives.If, WorkflowCore","Inputs":{"Condition":"false"},"Do":[
+                    [{"Id":"false1","StepType":"WorkflowCli.Steps.Log, WorkflowCli","Inputs":{"Message":"\"FALSE_ONE\""}}],
+                    [{"Id":"false2","StepType":"WorkflowCli.Steps.Log, WorkflowCli","Inputs":{"Message":"\"FALSE_TWO\""}}]
+                  ],"NextStepId":"parallel"},
+                  {"Id":"parallel","StepType":"WorkflowCore.Primitives.Sequence, WorkflowCore","Do":[
+                    [{"Id":"delay","StepType":"WorkflowCore.Primitives.Delay, WorkflowCore","Inputs":{"Period":"TimeSpan.FromSeconds(1)"},"NextStepId":"slow"},
+                     {"Id":"slow","StepType":"WorkflowCli.Steps.Log, WorkflowCli","Inputs":{"Message":"\"SLOW_BRANCH\""}}],
+                    [{"Id":"fast","StepType":"WorkflowCli.Steps.Log, WorkflowCli","Inputs":{"Message":"\"FAST_BRANCH\""}}]
+                  ],"NextStepId":"done"},
+                  {"Id":"done","StepType":"WorkflowCli.Steps.Log, WorkflowCli","Inputs":{"Message":"\"JOIN_DONE\""}}
+                ]}
+                """);
+            var result = await Run("run", path);
+            Assert.True(result.ExitCode == 0, result.Error);
+            Assert.Contains("TRUE_ONE", result.Error);
+            Assert.Contains("TRUE_TWO", result.Error);
+            Assert.DoesNotContain("FALSE_ONE", result.Error);
+            Assert.DoesNotContain("FALSE_TWO", result.Error);
+            Assert.Contains("FAST_BRANCH", result.Error);
+            Assert.Contains("SLOW_BRANCH", result.Error);
+            Assert.True(result.Error.IndexOf("FAST_BRANCH", StringComparison.Ordinal) < result.Error.IndexOf("SLOW_BRANCH", StringComparison.Ordinal), result.Error);
+            Assert.True(result.Error.IndexOf("SLOW_BRANCH", StringComparison.Ordinal) < result.Error.IndexOf("JOIN_DONE", StringComparison.Ordinal), result.Error);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     /// <summary>Verifies file steps write and read workflow-provided content using an isolated temporary file.</summary>

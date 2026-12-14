@@ -55,7 +55,8 @@ public sealed class EditorCommand : ICliCommand
                 description = item.Metadata.Description,
                 inputs = StepCatalog.PropertyMetadata<DiagramInputAttribute>(item.Type, attribute => attribute.Description),
                 outputs = StepCatalog.PropertyMetadata<DiagramOutputAttribute>(item.Type, attribute => attribute.Description),
-                supportsBranches = StepCatalog.SupportsBranches(item.Type)
+                supportsBranches = StepCatalog.SupportsBranches(item.Type),
+                controlFlow = item.Metadata.ControlFlow
             })
         });
         var initial = JsonSerializer.Serialize(new

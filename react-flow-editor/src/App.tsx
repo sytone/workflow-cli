@@ -7,6 +7,7 @@ import WorkflowStepNode from './WorkflowStepNode';
 import DataEditor from './DataEditor';
 import { availableDataKeys, dataExpression, safeOutputKey, usesDictionaryData } from './data';
 import { clampPanelWidth } from './panels';
+import { branchLabel, controlDetails, explainStep, isControlFlow, nextLinkLabel, type ControlFlow } from './explain';
 
 const nodeTypes = { workflowStep: WorkflowStepNode };
 
@@ -24,6 +25,8 @@ interface CatalogStep {
   outputs: Record<string, unknown>;
   /** Whether the catalog allows creating a nested Do branch. */
   supportsBranches: boolean;
+  /** Known framework control behavior used to describe nested branches. */
+  controlFlow?: ControlFlow | null;
 }
 /** The current details panel target, independent of graph layout. */
 type Selection =
@@ -101,12 +104,14 @@ export default function App() {
   const [paletteWidth, setPaletteWidth] = useState(260);
   const [detailsWidth, setDetailsWidth] = useState(340);
   const [containerWidth, setContainerWidth] = useState(1400);
+  const [explainOpen, setExplainOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
   const graph = useMemo(() => inspectWorkflow(workflow), [workflow]);
+  const controlKinds = useMemo(() => new Map(catalog.flatMap(item => item.controlFlow ? [[item.type, item.controlFlow] as const] : [])), [catalog]);
   const dictionaryData = usesDictionaryData(workflow);
   const dataKeys = useMemo(() => availableDataKeys(inputData, graph, dataProperties ?? []), [inputData, graph, dataProperties]);
   const dirty = draft !== originalDraft;
@@ -171,7 +176,7 @@ export default function App() {
           /** Reflected properties that conflict with output dictionary keys. */
           dataProperties?: unknown;
         };
-        if (!Array.isArray(payload?.steps) || payload.steps.some(s => !s || typeof s.type !== 'string' || typeof s.label !== 'string' || typeof s.description !== 'string' || typeof s.supportsBranches !== 'boolean') || !Array.isArray(payload.dataProperties) || payload.dataProperties.some(name => typeof name !== 'string')) throw new Error('Invalid catalog response.');
+        if (!Array.isArray(payload?.steps) || payload.steps.some(s => !s || typeof s.type !== 'string' || typeof s.label !== 'string' || typeof s.description !== 'string' || typeof s.supportsBranches !== 'boolean' || (s.controlFlow != null && !isControlFlow(s.controlFlow))) || !Array.isArray(payload.dataProperties) || payload.dataProperties.some(name => typeof name !== 'string')) throw new Error('Invalid catalog response.');
         if (active) { setCatalog(payload.steps); setDataProperties(payload.dataProperties); setSelectedType(payload.steps[0]?.type ?? ''); setCatalogStatus(payload.steps.length ? '' : 'The CLI catalog is empty.'); }
       } catch (e) { if (active) setCatalogStatus(`Catalog unavailable: ${message(e)}. You can still edit existing JSON.`); }
       try {
@@ -199,13 +204,13 @@ export default function App() {
   /** Arrange loaded workflows once, preserving manual positions for later edits. */
   useEffect(() => {
     if (loading) return;
-    const next = reconcileNodes(graph, nodesRef.current, new Map(catalog.map(item => [item.type, item.label])));
+    const next = reconcileNodes(graph, nodesRef.current, new Map(catalog.map(item => [item.type, item.label])), controlKinds);
     if (layoutOnLoad) {
       try { setNodes(autoLayout(graph, next)); setPendingMeasuredLayout(next.length > 0); setPendingLayoutView(false); }
       catch (e) { setNodes(next); setPendingMeasuredLayout(false); setPendingLayoutView(false); setError(`Automatic layout failed: ${message(e)}`); }
       setLayoutOnLoad(false);
     } else setNodes(next);
-  }, [graph, catalog, loading, layoutOnLoad, setNodes]);
+  }, [graph, catalog, controlKinds, loading, layoutOnLoad, setNodes]);
   /** Reflow once after measurement so unusually long node labels cannot overlap. */
   useEffect(() => {
     if (!pendingMeasuredLayout || nodes.length !== graph.steps.length || !nodes.every(node => (node.measured?.width ?? 0) > 0 && (node.measured?.height ?? 0) > 0)) return;
@@ -277,7 +282,7 @@ export default function App() {
   const choose = (next: Selection) => { if (guard()) { setSelection(next); setError(''); } };
   const edges: Edge[] = graph.links.map(link => ({
     id: linkId(link), source: link.source, target: link.target,
-    label: link.kind === 'next' ? 'NextStepId' : `Select: ${pretty(link.expression)}`,
+    label: link.kind === 'next' ? nextLinkLabel(controlKinds.get(String(graph.steps.find(step => step.id === link.source)?.step.StepType))) : `Select: ${pretty(link.expression)}`,
     type: 'smoothstep', animated: link.kind === 'select',
     style: { stroke: link.kind === 'select' ? '#b55c16' : '#275ab0', strokeWidth: 2 },
     data: { link },
@@ -286,7 +291,7 @@ export default function App() {
     if (!scope.parent) continue;
     const parent = graph.steps.find(step => JSON.stringify(step.path) === JSON.stringify(scope.parent));
     const entry = graph.steps.find(step => step.scope === scope.key);
-    if (parent && entry) edges.push({ id: `branch:${scope.key}`, source: parent.id, target: entry.id, label: `Do branch ${scope.branch! + 1}`, selectable: false, style: { stroke: '#627083', strokeDasharray: '5 5' } });
+    if (parent && entry) edges.push({ id: `branch:${scope.key}`, source: parent.id, target: entry.id, label: branchLabel(controlKinds.get(String(parent.step.StepType)), scope.branch!), selectable: false, style: { stroke: '#627083', strokeDasharray: '5 5' } });
   }
   /** Translate a dragged connection into an unconditional Workflow Core link. */
   const connect = (connection: Connection) => {
@@ -376,8 +381,8 @@ export default function App() {
     <main ref={mainRef} style={{ '--palette-width': `${paletteWidth}px`, '--details-width': `${detailsWidth}px` } as CSSProperties}>
       <aside id="palette-panel" className="panel palette" aria-label="Step palette">
         <h2>Add a step</h2>
-        <label>Where to add<select value={scopes.some(s => s.key === scopeKey) ? scopeKey : 'root'} onChange={e => setScopeKey(e.target.value)}>{scopes.map(s => <option key={s.key} value={s.key}>{scopeLabel(graph, s)}</option>)}</select></label>
-        <p>Choose the workflow root or an existing Do branch. To create a branch, select a branch-capable step on the canvas and use “Add Do branch” in its details. Branches are nested step sequences, not separate data variables; the parent step controls their execution. Steps are not connected automatically.</p>
+        <label>Where to add<select value={scopes.some(s => s.key === scopeKey) ? scopeKey : 'root'} onChange={e => setScopeKey(e.target.value)}>{scopes.map(s => <option key={s.key} value={s.key}>{scopeLabel(graph, s, controlKinds)}</option>)}</select></label>
+        <p>Choose the workflow root or a nested Do branch. The parent controls when its branches run; steps within a branch need explicit connections. Select a step to see its behavior.</p>
         <label>Step type<select value={selectedType} onChange={e => setSelectedType(e.target.value)}>{catalog.map(s => <option key={s.type} value={s.type}>{s.label}</option>)}</select></label>
         {paletteItem && <p>{paletteItem.description}<br /><small>{paletteItem.type}</small></p>}
         <label>New step ID<input value={stepId} onChange={e => setStepId(e.target.value)} placeholder="Unique step ID" /></label>
@@ -419,6 +424,17 @@ export default function App() {
       <aside id="details-panel" className="panel details" aria-label="Step details">
         <div className="details-heading"><h2>{selectedStep ? `Step: ${selectedStep.id}` : selectedLink ? 'Connection' : 'Workflow metadata'}</h2><button onClick={() => choose({ kind: 'workflow' })}>Workflow</button></div>
         <label className="binding-layout-setting">Binding layout<select value={bindingLayout} onChange={e => setBindingLayout(e.target.value === 'cards' ? 'cards' : 'grid')}><option value="grid">Compact grid</option><option value="cards">Original cards</option></select></label>
+        {selectedStep && <section aria-label="Step behavior">
+          {stepMetadata && <p>{stepMetadata.description}</p>}
+          {controlDetails(selectedStep.step, stepMetadata?.controlFlow ?? undefined).map((text, index) => <p key={index}>{text}</p>)}
+          <button aria-expanded={explainOpen} onClick={() => setExplainOpen(!explainOpen)}>{explainOpen ? 'Hide explanation' : 'Explain step'}</button>
+          {explainOpen && <div className="step-explanation">
+            <strong>Applied configuration</strong>
+            {(dirty || bindingsDirty) && <p>Unapplied JSON or binding changes are not included. Apply them to update this explanation.</p>}
+            {!stepMetadata && <p>This step type is not in the catalog; its custom behavior is unknown.</p>}
+            {explainStep(graph, selectedStep, stepMetadata?.controlFlow ?? undefined).map((text, index) => <p key={index}>{text}</p>)}
+          </div>}
+        </section>}
         {selectedLink ? <>
           <p><strong>{selectedLink.source}</strong> → <strong>{selectedLink.target}</strong></p>
           <p>{selectedLink.kind === 'next' ? 'NextStepId' : `SelectNextStep: ${pretty(selectedLink.expression)}`}</p>
@@ -481,7 +497,7 @@ export default function App() {
           <textarea id="json-editor" spellCheck={false} value={draft} disabled={bindingsDirty} onChange={e => setDraft(e.target.value)} />
           <div className="row"><button onClick={applyDraft} disabled={!dirty || bindingsDirty}>Apply JSON</button><button onClick={() => setDraft(originalDraft)} disabled={!dirty}>Discard draft</button></div>
           {selectedStep && <>
-            <p>Location: {scopeLabel(graph, scopes.find(scope => scope.key === selectedStep.scope)!)}. The first step in the root or each Do branch is its entry; deleting or reordering it changes execution.</p>
+            <p>Location: {scopeLabel(graph, scopes.find(scope => scope.key === selectedStep.scope)!, controlKinds)}. The first step in the root or each Do branch is its entry; deleting or reordering it changes execution.</p>
             <p>{canBranch ? 'Create a nested Do branch, then add its first step using “Where to add”.' : 'Only branch-capable step types can create a Do branch.'}</p>
             <button disabled={!canBranch} onClick={() => {
               let branchKey: string | undefined;

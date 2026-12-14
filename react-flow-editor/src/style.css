@@ -61,6 +61,8 @@ hr { border: 0; border-top: 1px solid #d5deea; margin: 20px 0; }
 .workflow-step-icon { display: inline-grid; flex: 0 0 23px; width: 23px; height: 23px; place-items: center; border-radius: 5px; background: #dceafa; color: #194f8d; font-weight: 800; }
 .workflow-step-id { margin-top: 7px; color: #172436; font-weight: 700; font-size: 14px; }
 .workflow-step-name { margin-top: 3px; font-weight: 700; color: #435d79; font-size: 12px; }
+.workflow-step-summary { margin-top: 7px; color: #435d79; font-size: 11px; white-space: pre-line; }
+.step-explanation { padding: 8px; border: 1px solid #aebdd0; border-radius: 5px; background: #f3f6fa; }
 .react-flow__edge-text { font-size: 11px; }
 footer { background: #e6edf6; padding: 12px 20px; }
 .loading { padding: 30px; }

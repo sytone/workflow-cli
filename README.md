@@ -81,6 +81,16 @@ connected. To create a scope, select a branch-capable step, use **Add Do
 branch**, then add steps to the selected branch. A scope is a nested sequence
 controlled by its parent, not an independent set of data variables.
 
+For an **If**, every Do branch is a true branch; false skips them and there is
+no automatic else branch. For a **Sequence**, Do branches start independently
+and the parent waits for all of them; their numbers do not specify execution
+order. Use explicit `NextStepId` or `SelectNextStep` links to order steps within
+a branch. **While** repeats its branches while its condition is true, and
+**For each** runs them for each collection item. Select a step and choose
+**Explain step** to inspect its applied configuration, branches and outgoing
+connections. Expressions are displayed, not evaluated; apply pending drafts
+to include them in the explanation.
+
 The sidebars scroll independently. On wider screens, drag their inner edges
 (or focus a separator and use the arrow keys) to resize them. In the details
 panel, **Binding layout** switches between the compact grid and original cards

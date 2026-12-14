@@ -6,13 +6,16 @@ namespace WorkflowCli;
 /// <summary>Marks a built-in step for library discovery and supplies its user-facing description.</summary>
 /// <param name="label">The shape label shown in draw.io.</param>
 /// <param name="description">The explanation attached to the generated shape.</param>
+/// <param name="controlFlow">The container behavior used to describe its branches, if known.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
-internal sealed class DiagramStepAttribute(string label, string description) : Attribute
+internal sealed class DiagramStepAttribute(string label, string description, string? controlFlow = null) : Attribute
 {
     /// <summary>Gets the display label, which is independent of the executable step type.</summary>
     public string Label { get; } = label;
     /// <summary>Gets the description presented with the shape's metadata.</summary>
     public string Description { get; } = description;
+    /// <summary>Gets the known control-flow behavior without requiring editors to identify framework types.</summary>
+    public string? ControlFlow { get; } = controlFlow;
 }
 
 /// <summary>Marks a workflow-bindable input so the diagram library can describe it.</summary>
@@ -41,7 +44,7 @@ internal static class StepCatalog
 
     /// <summary>Identifies primitives with nested branches for both diagram and editor templates.</summary>
     internal static bool SupportsBranches(Type type) =>
-        type == typeof(If) || type == typeof(While) || type == typeof(Foreach) || type == typeof(Sequence);
+        Steps.Any(item => item.Type == type && item.Metadata.ControlFlow is not null);
 
     /// <summary>Discovers binding guidance, including writable inputs of external Workflow Core primitives.</summary>
     internal static IReadOnlyDictionary<string, string> PropertyMetadata<T>(Type type, Func<T, string> description) where T : Attribute
@@ -68,10 +71,10 @@ internal static class StepCatalog
         var primitives = new (Type Type, DiagramStepAttribute Metadata)[]
         {
             (typeof(Delay), new("Delay", "Wait before continuing.")),
-            (typeof(Foreach), new("For each", "Run a branch for each collection item.")),
-            (typeof(If), new("If", "Run a branch when the condition is true.")),
-            (typeof(Sequence), new("Sequence", "Run nested branches.")),
-            (typeof(While), new("While", "Repeat a branch while the condition is true."))
+            (typeof(Foreach), new("For each", "Run all nested branches for each item; items run in parallel by default.", "foreach")),
+            (typeof(If), new("If", "When true, run all nested branches; when false, skip them. There is no implicit else branch.", "if")),
+            (typeof(Sequence), new("Sequence", "Start all nested branches independently and wait for them; branches are not ordered.", "sequence")),
+            (typeof(While), new("While", "Repeat all nested branches while the condition is true.", "while"))
         };
         return builtIns.Concat(primitives)
             .OrderBy(item => item.Type.FullName, StringComparer.Ordinal)

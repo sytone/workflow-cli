@@ -1,6 +1,7 @@
 import dagre from '@dagrejs/dagre';
 import type { Node } from '@xyflow/react';
 import type { Graph, Scope, StepPath } from './model';
+import { branchLabel, controlPreview, type ControlFlow } from './explain';
 
 /** Arrange steps by their connections and branch scopes without changing workflow JSON. */
 export function autoLayout(graph: Graph, nodes: Node[]): Node[] {
@@ -55,11 +56,12 @@ export function autoLayout(graph: Graph, nodes: Node[]): Node[] {
 }
 
 /** Describe a real Do branch by its enclosing steps rather than its internal key. */
-export function scopeLabel(graph: Graph, scope: Scope): string {
+export function scopeLabel(graph: Graph, scope: Scope, kinds: ReadonlyMap<string, ControlFlow> = new Map()): string {
   if (!scope.parent) return 'Workflow root';
   const parent = graph.steps.find(step => JSON.stringify(step.path) === JSON.stringify(scope.parent));
   const enclosing = graph.scopes.find(item => item.key === parent?.scope);
-  return `${enclosing ? scopeLabel(graph, enclosing) : 'Workflow root'} / ${parent?.id ?? 'Unknown step'} Do branch ${(scope.branch ?? 0) + 1}`;
+  const kind = parent ? kinds.get(String(parent.step.StepType)) : undefined;
+  return `${enclosing ? scopeLabel(graph, enclosing, kinds) : 'Workflow root'} / ${parent?.id ?? 'Unknown step'} ${branchLabel(kind, scope.branch ?? 0)}`;
 }
 
 /** Locate a newly created Do branch by its structural owner and branch index. */
@@ -74,7 +76,7 @@ export function focusableNode(nodes: Node[], id: string | null): Node | undefine
 }
 
 /** Keep surviving node positions while refreshing labels and assigning new defaults. */
-export function reconcileNodes(graph: Graph, previous: Node[], typeLabels: ReadonlyMap<string, string> = new Map()): Node[] {
+export function reconcileNodes(graph: Graph, previous: Node[], typeLabels: ReadonlyMap<string, string> = new Map(), kinds: ReadonlyMap<string, ControlFlow> = new Map()): Node[] {
   const existing = new Map(previous.map(node => [node.id, node]));
   const scopeCounts = new Map<string, number>();
   const occupied = previous.filter(node => graph.steps.some(step => step.id === node.id)).map(node => node.position);
@@ -92,12 +94,13 @@ export function reconcileNodes(graph: Graph, previous: Node[], typeLabels: Reado
     }
     const type = String(step.step.StepType);
     const typeLabel = typeLabels.get(type) ?? type.split(',')[0].split('.').pop() ?? type;
+    const summary = controlPreview(step.step, kinds.get(type));
     return {
       ...old,
       id: step.id,
       type: 'workflowStep',
       position,
-      data: { label: typeLabel, id: step.id, name: typeof step.step.Name === 'string' ? step.step.Name : '' },
+      data: { label: typeLabel, id: step.id, name: typeof step.step.Name === 'string' ? step.step.Name : '', ...(summary ? { summary } : {}) },
     };
   });
 }

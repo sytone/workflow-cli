@@ -12,6 +12,7 @@ export default function WorkflowStepNode({ data }: NodeProps) {
     </div>
     <div className="workflow-step-id">{name || String(data.id)}</div>
     {name && name !== data.id && <div className="workflow-step-name">ID: {String(data.id)}</div>}
+    {typeof data.summary === 'string' && <div className="workflow-step-summary">{data.summary}</div>}
     <Handle type="source" position={Position.Bottom} />
   </div>;
 }
