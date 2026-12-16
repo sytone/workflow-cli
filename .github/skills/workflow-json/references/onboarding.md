@@ -42,8 +42,6 @@ Alternatively copy the entire supplied `workflow-json` folder, including
 `assets`, `references`, and `.workflow-cli-generated.json`. Reload the agent's
 skill catalog or start a new session. Never rely on paths outside that folder.
 Read the bundled step index first; load only the pages needed for the workflow.
-The bundled guide's sections about building and developing the project apply
-only to source checkouts, not to ordinary skill consumers.
 
 If files are missing or the tool version has changed, rerun `skill export` using
 the same CLI installation that will validate/run the workflows. Export reports
@@ -82,8 +80,5 @@ dotnet tool install --global BotNexus.WorkflowCli --add-source .\artifacts
 ```
 
 Use `dotnet tool update` instead of install for an existing installation. Packing
-increments the patch version. A normal build exports the portable skill under
-`.github\skills\workflow-json`; export again from the installed tool when deploying
-the skill elsewhere. Step metadata, the README, and `examples` are the canonical
-sources. Change those sources and rebuild rather than maintaining copied skill
-documentation or templates manually.
+increments the patch version. Export the skill again from the installed tool when
+deploying it elsewhere.

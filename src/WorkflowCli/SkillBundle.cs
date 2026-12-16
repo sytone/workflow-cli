@@ -33,10 +33,11 @@ internal static class SkillBundle
         return reader.ReadToEnd();
     }
 
-    /// <summary>Rebases canonical README links onto the exported guide's location inside the skill.</summary>
+    /// <summary>Rebases bundled links and keeps the source-only contribution guide out of portable exports.</summary>
     private static string RelinkGuide(string text) => text
         .Replace("](examples/", "](../assets/examples/", StringComparison.Ordinal)
-        .Replace("](.github/skills/workflow-json/", "](../", StringComparison.Ordinal);
+        .Replace("](.github/skills/workflow-json/", "](../", StringComparison.Ordinal)
+        .Replace("[contribution guide](CONTRIBUTING.md)", "contribution guide in a source checkout", StringComparison.Ordinal);
 
     /// <summary>Extracts the one authoritative setup section so installation advice is not maintained in two places.</summary>
     private static string Onboarding(string readme)

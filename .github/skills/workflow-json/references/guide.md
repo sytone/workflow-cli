@@ -17,8 +17,6 @@ dotnet run --project src\WorkflowCli -- run examples\hello.json --data examples\
 dotnet run --project src\WorkflowCli -- validate examples\hello.json
 dotnet run --project src\WorkflowCli -- steps
 dotnet run --project src\WorkflowCli -- tui
-dotnet test tests\WorkflowCli.Tests
-node --test tests\package-version.test.mjs
 ```
 
 Or package and install the command as a .NET tool:
@@ -29,17 +27,9 @@ dotnet tool install --global BotNexus.WorkflowCli --add-source .\artifacts
 workflow-cli run examples\hello.json --data examples\hello-data.json
 ```
 
-Each pack increments the patch version in `src\WorkflowCli\WorkflowCli.csproj`,
-including when a later packaging step fails. This modifies the working tree; keep
-the updated version when committing. To install a newer package after the tool is
-already installed, use `dotnet tool update --global BotNexus.WorkflowCli --add-source .\artifacts`.
-For an explicitly controlled version, pass
-`-p:AutoIncrementPackageVersion=false -p:Version=1.2.3 -p:PackageVersion=1.2.3`.
-This does not update the project's version; update it separately before returning
-to automatic increments. With `--no-build`, package and assembly versions may differ.
-Parallel packs of the same project are not supported.
-If a pack is interrupted and leaves `WorkflowCli.csproj.version.lock` behind,
-remove that lock only after confirming no pack is running for the project.
+Packing increments the project patch version, even if a later pack step fails.
+To install a newer package after the tool is already installed, use
+`dotnet tool update --global BotNexus.WorkflowCli --add-source .\artifacts`.
 
 To try a process step: `workflow-cli run examples\dotnet-version.json --allow-process`.
 Run `dotnet tool uninstall --global BotNexus.WorkflowCli` to uninstall.
@@ -60,11 +50,6 @@ workflow-cli diagram export <workflow.json> <diagram.drawio> [--force]
 workflow-cli diagram import <diagram.drawio> <workflow.json> [--force]
 workflow-cli diagram validate <diagram.drawio>
 ```
-
-Root commands live in `src\WorkflowCli\Commands`. To add one, implement
-`ICliCommand` in this assembly with a unique, case-sensitive name, usage text,
-help order, and a public parameterless constructor. The CLI discovers commands
-and builds its help text automatically; it does not load external plugins.
 
 ### Visual workflow editor
 
@@ -140,10 +125,8 @@ the workflow; validate it before running.
 The CLI serves the bundled editor and step catalog only on loopback, at a
 random session URL. Keep that URL private and stop the editor with Ctrl+C.
 The palette, descriptions, and binding guidance come from the same reflected
-step metadata as the diagram library. Rebuilding the CLI automatically builds
-the editor; after changing frontend dependencies, run
-`npm ci --prefix react-flow-editor` first. The .NET tool includes the compiled
-editor and does not require Node.js at runtime.
+step metadata as the diagram library. The .NET tool includes the compiled editor
+and does not require Node.js at runtime.
 
 ### Complete SDLC showcase
 
@@ -344,15 +327,6 @@ checkout; running or validating a workflow requires the CLI. The .NET tool embed
 the canonical skill, README, and examples so it can export without source files,
 Git, or Node.js.
 
-Every normal CLI build regenerates this bundle from `DiagramStep` attributes,
-`DiagramInput` / `DiagramOutput` attributes, and reflected properties. Add
-`Guidance` and an `Example` JSON step fragment to a local step's `DiagramStep`
-attribute; omit `Id` and `StepType` because the generator supplies them. Extend
-the existing primitive metadata in `StepCatalog` for upstream types that cannot
-be annotated. The build compiles all examples through the DSL without executing
-them and fails on missing guidance or invalid examples. No separate registration
-list or hand-maintained step inventory is needed.
-
 Unchanged files keep their timestamps. A `.workflow-cli-generated.json` manifest
 tracks content hashes so removed generated files can be cleaned up safely,
 including JSON assets that cannot carry Markdown ownership comments. Modified
@@ -360,11 +334,8 @@ exports and hand-written filename collisions fail rather than being overwritten.
 Unrelated hand-written files are preserved. Do not edit generated pages or assets
 directly; customize copies outside the managed bundle.
 
-Set `WorkflowSkillDirectory` to redirect a build's complete skill export. The
-existing `SkillStepReferencesDirectory` override still selects a step-only export,
-as does `workflow-cli steps --references <directory>`; neither is a replacement
-for `skill export` when distributing the complete bundle. IDE design-time builds
-do not run either generator.
+`workflow-cli steps --references <directory>` exports only step references; use
+`skill export` when distributing the complete bundle.
 
 <!-- skill-onboarding:start -->
 ### Portable skill onboarding
@@ -409,8 +380,6 @@ Alternatively copy the entire supplied `workflow-json` folder, including
 `assets`, `references`, and `.workflow-cli-generated.json`. Reload the agent's
 skill catalog or start a new session. Never rely on paths outside that folder.
 Read the bundled step index first; load only the pages needed for the workflow.
-The bundled guide's sections about building and developing the project apply
-only to source checkouts, not to ordinary skill consumers.
 
 If files are missing or the tool version has changed, rerun `skill export` using
 the same CLI installation that will validate/run the workflows. Export reports
@@ -449,11 +418,8 @@ dotnet tool install --global BotNexus.WorkflowCli --add-source .\artifacts
 ```
 
 Use `dotnet tool update` instead of install for an existing installation. Packing
-increments the patch version. A normal build exports the portable skill under
-`.github\skills\workflow-json`; export again from the installed tool when deploying
-the skill elsewhere. Step metadata, the README, and `examples` are the canonical
-sources. Change those sources and rebuild rather than maintaining copied skill
-documentation or templates manually.
+increments the patch version. Export the skill again from the installed tool when
+deploying it elsewhere.
 <!-- skill-onboarding:end -->
 
 ## Included steps
@@ -708,9 +674,8 @@ exactly-once execution of external commands.
 
 ### Automated failure and recovery coverage
 
-Run `dotnet test tests\WorkflowCli.Tests\WorkflowCli.Tests.csproj` and
-`npm --prefix react-flow-editor test`. Acceptance tests launch real CLI processes
-with isolated temporary state, and clean up their own process handles/files.
+Acceptance tests launch real CLI processes with isolated temporary state, and
+clean up their own process handles/files. They cover the following scenarios:
 
 | Fault exercised | Verification |
 | --- | --- |
@@ -743,3 +708,13 @@ errors, command arguments, process output, and workflow data may contain secrets
 do not place secrets in definitions or publish their logs. Workflow Core supports
 environment-variable expressions where appropriate, but that does not make
 workflow execution or output secret-safe.
+
+## Contributing
+
+See the contribution guide in a source checkout for development setup, testing,
+security reporting, and pull requests.
+
+## License
+
+Workflow CLI is licensed under the MIT License. Third-party dependencies retain
+their own licenses; the editor build includes notices for its production packages.

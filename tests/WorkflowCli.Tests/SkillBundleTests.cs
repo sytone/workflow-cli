@@ -39,6 +39,9 @@ public sealed class SkillBundleTests
             var guide = await File.ReadAllTextAsync(Path.Combine(directory, "references", "guide.md"));
             Assert.Contains("## Writing definitions", guide);
             Assert.Contains("## Workflow persistence", guide);
+            Assert.DoesNotContain("### Secret scanning", guide);
+            Assert.DoesNotContain("CONTRIBUTING.md", guide);
+            Assert.Contains("contribution guide in a source checkout", guide);
 
             var sourceExamples = Path.Combine(SourceRoot, "examples");
             var examples = Directory.GetFiles(sourceExamples, "*.json", SearchOption.AllDirectories);
