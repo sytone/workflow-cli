@@ -10,6 +10,7 @@
     <PackageId>BotNexus.WorkflowCli</PackageId>
     <Version>0.1.5</Version>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <WorkflowSkillDirectory Condition="'$(WorkflowSkillDirectory)' == ''">$(MSBuildProjectDirectory)\..\..\.github\skills\workflow-json</WorkflowSkillDirectory>
     <SkillStepReferencesDirectory Condition="'$(SkillStepReferencesDirectory)' == ''">$(WorkflowSkillDirectory)\references</SkillStepReferencesDirectory>
   </PropertyGroup>
