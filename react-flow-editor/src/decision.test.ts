@@ -4,7 +4,7 @@ import type { JsonObject } from './model';
 
 /** A nested target guards against accidentally creating cross-scope execution links. */
 function workflow(): JsonObject {
-  return { Steps: [{ Id: 'decide', StepType: 'Decide', Inputs: { Expression: 'data["ready"]' }, Custom: 1 }, { Id: 'yes', StepType: 'X' }, { Id: 'no', StepType: 'X', Do: [[{ Id: 'child', StepType: 'X' }]] }] };
+  return { Steps: [{ Id: 'decide', StepType: 'IfElse', Inputs: { Expression: 'data["ready"]' }, Custom: 1 }, { Id: 'yes', StepType: 'X' }, { Id: 'no', StepType: 'X', Do: [[{ Id: 'child', StepType: 'X' }]] }] };
 }
 
 describe('true/else routing', () => {

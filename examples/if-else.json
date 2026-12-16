@@ -1,10 +1,10 @@
 {
   "Id": "TrueElseExample",
-  "Version": 1,
+  "Version": 2,
   "Steps": [
     {
       "Id": "Ready",
-      "StepType": "WorkflowCore.Primitives.Decide, WorkflowCore",
+      "StepType": "WorkflowCli.Steps.IfElse, WorkflowCli",
       "Inputs": { "Expression": "true" },
       "SelectNextStep": {
         "Approved": "Convert.ToBoolean(outcome)",

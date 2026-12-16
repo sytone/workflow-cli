@@ -1,6 +1,6 @@
 {
   "Id": "SdlcFactoryShowcase",
-  "Version": 1,
+  "Version": 2,
   "Description": "Exercises every catalog step using a local manifest, isolated checks and a generated report.",
   "Steps": [
     {
@@ -18,11 +18,20 @@
     },
     {
       "Id": "ChooseManifest",
-      "StepType": "WorkflowCore.Primitives.Decide, WorkflowCore",
+      "StepType": "WorkflowCli.Steps.IfElse, WorkflowCli",
       "Inputs": { "Expression": "true" },
       "SelectNextStep": {
-        "FetchManifest": "Convert.ToBoolean(outcome)",
+        "ChooseFetchMode": "Convert.ToBoolean(outcome)",
         "SkipManifest": "!Convert.ToBoolean(outcome)"
+      }
+    },
+    {
+      "Id": "ChooseFetchMode",
+      "StepType": "WorkflowCore.Primitives.Decide, WorkflowCore",
+      "Inputs": { "Expression": "\"http\"" },
+      "SelectNextStep": {
+        "FetchManifest": "Convert.ToString(outcome) == \"http\"",
+        "SkipManifest": "Convert.ToString(outcome) != \"http\""
       }
     },
     {

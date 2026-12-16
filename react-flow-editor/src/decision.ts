@@ -16,7 +16,7 @@ export function decisionPath(expression: unknown): 'true' | 'else' | undefined {
 /** Read the paired targets only when no custom or unconditional routing would be overwritten. */
 export function decisionTargets(step: JsonObject): { true: string; else: string } {
   if (Object.hasOwn(step, 'NextStepId')) throw new Error('Remove NextStepId in JSON before using true/else routing; it would always run.');
-  if (Object.hasOwn(step, 'Do')) throw new Error('Decide uses outgoing targets, not Do branches. Remove Do in JSON first.');
+  if (Object.hasOwn(step, 'Do')) throw new Error('If / else uses outgoing targets, not Do branches. Remove Do in JSON first.');
   const targets = { true: '', else: '' };
   if (!Object.hasOwn(step, 'SelectNextStep')) return targets;
   const links = step.SelectNextStep;

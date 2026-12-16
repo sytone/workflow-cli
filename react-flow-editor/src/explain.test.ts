@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { branchLabel, controlDetails, controlPreview, explainStep, nextLinkLabel } from './explain';
+import { branchLabel, controlDetails, controlPreview, explainStep, isControlFlow, nextLinkLabel } from './explain';
 import { reconcileNodes, scopeLabel } from './layout';
 import { inspectWorkflow } from './model';
 import { decisionConditions } from './decision';
 
 describe('step explanations', () => {
-  it('explains saved-outcome routing without inventing Do branches for Decide', () => {
+  it('explains saved-outcome routing without inventing Do branches for the If / else wrapper', () => {
     const graph = inspectWorkflow({ Steps: [
-      { Id: 'gate', StepType: 'DecideType', Inputs: { Expression: 'data["ready"]' }, SelectNextStep: { yes: decisionConditions.true, no: decisionConditions.else } },
+      { Id: 'gate', StepType: 'IfElseType', Inputs: { Expression: 'data["ready"]' }, SelectNextStep: { yes: decisionConditions.true, no: decisionConditions.else } },
       { Id: 'yes', StepType: 'X' }, { Id: 'no', StepType: 'X' },
     ] });
     const explanation = explainStep(graph, graph.steps[0], 'decision').join(' ');
@@ -16,6 +16,22 @@ describe('step explanations', () => {
     expect(explanation).toContain('Else (false) path: no');
     expect(explanation).not.toContain('No Do branches are configured');
     expect(controlPreview(graph.steps[0].step, 'decision')).toContain('data["ready"]');
+  });
+
+  it('distinguishes native multi-way Decide from paired Boolean routing', () => {
+    const graph = inspectWorkflow({ Steps: [
+      { Id: 'route', StepType: 'NativeDecide', Inputs: { Expression: 'data["route"]' }, SelectNextStep: { build: 'Convert.ToString(outcome) == "build"', review: 'Convert.ToString(outcome) == "review"', other: 'Convert.ToString(outcome) != "build" && Convert.ToString(outcome) != "review"' } },
+      { Id: 'build', StepType: 'X' }, { Id: 'review', StepType: 'X' }, { Id: 'other', StepType: 'X' },
+    ] });
+    const text = explainStep(graph, graph.steps[0], 'decide').join(' ');
+    expect(isControlFlow('decide')).toBe(true);
+    expect(text).toContain('Native Decide evaluates Expression once');
+    expect(text).toContain('Each matching path can run');
+    expect(text).toContain('no implicit default');
+    expect(text).toContain('Convert.ToString(outcome) == "review"');
+    expect(text).not.toContain('True path:');
+    expect(text).not.toContain('No Do branches are configured');
+    expect(controlPreview(graph.steps[0].step, 'decide')).toBe('Decide: data["route"]');
   });
 
   it('does not present a second If branch as an else', () => {

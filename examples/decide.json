@@ -1,0 +1,35 @@
+{
+  "Id": "MultiWayDecisionExample",
+  "Version": 1,
+  "Description": "Native Decide routes a text outcome to a matching path; the default is an explicit complementary condition.",
+  "Steps": [
+    {
+      "Id": "Route",
+      "StepType": "WorkflowCore.Primitives.Decide, WorkflowCore",
+      "Inputs": { "Expression": "\"review\"" },
+      "SelectNextStep": {
+        "Build": "Convert.ToString(outcome) == \"build\"",
+        "Review": "Convert.ToString(outcome) == \"review\"",
+        "Other": "Convert.ToString(outcome) != \"build\" && Convert.ToString(outcome) != \"review\""
+      }
+    },
+    {
+      "Id": "Build",
+      "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+      "Inputs": { "Value": "\"building\"" },
+      "Outputs": { "result": "step.Result" }
+    },
+    {
+      "Id": "Review",
+      "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+      "Inputs": { "Value": "\"reviewing\"" },
+      "Outputs": { "result": "step.Result" }
+    },
+    {
+      "Id": "Other",
+      "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+      "Inputs": { "Value": "\"other\"" },
+      "Outputs": { "result": "step.Result" }
+    }
+  ]
+}

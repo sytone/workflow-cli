@@ -6,7 +6,7 @@ import type { Graph, StepRef } from './model';
 export default function DecisionEditor({ graph, step, disabled, onApply }: {
   /** Checked graph provides only same-scope targets. */
   graph: Graph;
-  /** Selected Decide step whose Expression is edited in the binding panel. */
+  /** Selected Boolean If / else wrapper whose Expression is edited in the binding panel. */
   step: StepRef;
   /** Drafts elsewhere must be resolved before changing routing. */
   disabled: boolean;
