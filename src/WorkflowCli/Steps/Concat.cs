@@ -4,7 +4,9 @@ using WorkflowCore.Models;
 namespace WorkflowCli.Steps;
 
 /// <summary>Combines two workflow values so later steps can consume a single string.</summary>
-[DiagramStep("Concatenate text", "Join two text values with a separator.")]
+[DiagramStep("Concatenate text", "Join two text values with a separator.",
+    Guidance = "Use to assemble text without a script. Left, Right, and Separator default to empty strings. Map Result to a shared data key for downstream steps. This step has no external side effects.",
+    Example = """{"Inputs":{"Left":"\"Hello\"","Right":"\"BotNexus\"","Separator":"\", \""},"Outputs":{"greeting":"step.Result"}}""")]
 public sealed class Concat : StepBody
 {
     /// <summary>Gets or sets the text preceding the separator.</summary>

@@ -6,7 +6,9 @@ using WorkflowCore.Models;
 namespace WorkflowCli.Steps;
 
 /// <summary>Selects values from JSON so workflows can pass structured responses into later steps.</summary>
-[DiagramStep("Extract JSON value", "Select a value from JSON using a JSONPath expression.")]
+[DiagramStep("Extract JSON value", "Select a value from JSON using a JSONPath expression.",
+    Guidance = "Use to extract a field from HTTP or PowerShell JSON text. Json must contain valid JSON text. Path is a Newtonsoft JSONPath expression. Invalid JSON or a missing match fails the step. Result is the selected string or compact JSON text for other token types, not a live JSON object.",
+    Example = """{"Inputs":{"Json":"\"{\\\"status\\\":\\\"ready\\\"}\"","Path":"\"$.status\""},"Outputs":{"status":"step.Result"}}""")]
 public sealed class JsonExtract : StepBody
 {
     /// <summary>Gets or sets the JSON text to inspect.</summary>

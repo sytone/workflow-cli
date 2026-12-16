@@ -1,0 +1,15 @@
+{
+  "Id": "PowerShellExample",
+  "Version": 1,
+  "Steps": [
+    {
+      "Id": "Greet",
+      "StepType": "WorkflowCli.Steps.RunPowerShell, WorkflowCli",
+      "Inputs": {
+        "Script": "\"param([string]$Name) Write-Output (\\\"Hello, \\\" + $Name)\"",
+        "ParametersJson": "\"{\\\"Name\\\":\\\"BotNexus\\\"}\""
+      },
+      "Outputs": { "greeting": "step.StandardOutput", "exitCode": "step.ExitCode" }
+    }
+  ]
+}

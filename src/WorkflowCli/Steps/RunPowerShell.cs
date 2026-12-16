@@ -7,7 +7,13 @@ namespace WorkflowCli.Steps;
 
 /// <summary>Runs trusted PowerShell 7 scripts without requiring workflow authors to quote a shell command line.</summary>
 /// <param name="settings">The same process opt-in and cancellation policy used by RunProcess.</param>
-[DiagramStep("Run PowerShell", "Run an inline script or .ps1 file with named JSON parameters using pwsh; requires --allow-process.")]
+[DiagramStep("Run PowerShell", "Run an inline script or .ps1 file with named JSON parameters using pwsh; requires --allow-process.",
+    Guidance = """
+        Use for trusted PowerShell 7 automation. Requires pwsh on PATH and explicit --allow-process on the run/server host. Supply exactly one of Script or ScriptPath. ScriptPath resolves relative to WorkingDirectory; an empty WorkingDirectory inherits the host directory.
+        ParametersJson is JSON object text, passed as named parameters rather than interpolated code. It defaults to "{}". Parameter names must be nonempty and case-insensitively unique. TimeoutSeconds defaults to 60 (allowed range 1-3600).
+        Runs without profiles or interactive prompts. Non-terminating PowerShell errors become terminating; thrown errors, nonzero exit, or a final failed native command fail the step. Output is UTF-8 text, not PowerShell objects; emit ConvertTo-Json for JsonExtract. Use ScriptPath for scripts too large for OS command-line limits. Make side effects replay-safe. Background descendants cannot outlive the step on Windows.
+        """,
+    Example = """{"Inputs":{"Script":"\"param($Name) Write-Output ('Hello, ' + $Name)\"","ParametersJson":"\"{\\\"Name\\\":\\\"BotNexus\\\"}\"","TimeoutSeconds":"30"},"Outputs":{"greeting":"step.StandardOutput","exitCode":"step.ExitCode"}}""")]
 public sealed class RunPowerShell(RunSettings settings) : StepBodyAsync
 {
     /// <summary>Gets or sets inline script text, mutually exclusive with ScriptPath.</summary>

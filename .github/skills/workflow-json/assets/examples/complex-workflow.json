@@ -1,0 +1,213 @@
+{
+  "Id": "SdlcFactoryShowcase",
+  "Version": 2,
+  "Description": "Exercises every catalog step using a local manifest, isolated checks and a generated report.",
+  "Steps": [
+    {
+      "Id": "Start",
+      "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+      "Inputs": { "Message": "\"Starting SDLC factory showcase\"" },
+      "NextStepId": "CheckPowerShell"
+    },
+    {
+      "Id": "CheckPowerShell",
+      "StepType": "WorkflowCli.Steps.RunPowerShell, WorkflowCli",
+      "Inputs": { "Script": "\"Write-Output 'PowerShell ready'\"" },
+      "Outputs": { "powerShellStatus": "step.StandardOutput" },
+      "NextStepId": "ChooseManifest"
+    },
+    {
+      "Id": "ChooseManifest",
+      "StepType": "WorkflowCli.Steps.IfElse, WorkflowCli",
+      "Inputs": { "Expression": "true" },
+      "SelectNextStep": {
+        "ChooseFetchMode": "Convert.ToBoolean(outcome)",
+        "SkipManifest": "!Convert.ToBoolean(outcome)"
+      }
+    },
+    {
+      "Id": "ChooseFetchMode",
+      "StepType": "WorkflowCore.Primitives.Decide, WorkflowCore",
+      "Inputs": { "Expression": "\"http\"" },
+      "SelectNextStep": {
+        "FetchManifest": "Convert.ToString(outcome) == \"http\"",
+        "SkipManifest": "Convert.ToString(outcome) != \"http\""
+      }
+    },
+    {
+      "Id": "SkipManifest",
+      "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+      "Inputs": { "Message": "\"Manifest path not selected\"" },
+      "NextStepId": "FetchManifest"
+    },
+    {
+      "Id": "FetchManifest",
+      "StepType": "WorkflowCli.Steps.HttpRequest, WorkflowCli",
+      "Inputs": {
+        "Url": "data[\"inputUrl\"]",
+        "Method": "\"GET\"",
+        "TimeoutSeconds": "10"
+      },
+      "Outputs": { "manifest": "step.Response", "httpStatus": "step.StatusCode" },
+      "NextStepId": "ExtractProject"
+    },
+    {
+      "Id": "ExtractProject",
+      "StepType": "WorkflowCli.Steps.JsonExtract, WorkflowCli",
+      "Inputs": { "Json": "data[\"manifest\"]", "Path": "\"$.project\"" },
+      "Outputs": { "project": "step.Result" },
+      "NextStepId": "ExtractStage"
+    },
+    {
+      "Id": "ExtractStage",
+      "StepType": "WorkflowCli.Steps.JsonExtract, WorkflowCli",
+      "Inputs": { "Json": "data[\"manifest\"]", "Path": "\"$.stage\"" },
+      "Outputs": { "stage": "step.Result" },
+      "NextStepId": "CheckStage"
+    },
+    {
+      "Id": "CheckStage",
+      "StepType": "WorkflowCli.Steps.AssertEqual, WorkflowCli",
+      "Inputs": { "Actual": "data[\"stage\"]", "Expected": "\"ready\"" },
+      "NextStepId": "ApproveReadyStage"
+    },
+    {
+      "Id": "ApproveReadyStage",
+      "StepType": "WorkflowCore.Primitives.If, WorkflowCore",
+      "Inputs": { "Condition": "string(data[\"stage\"]) == \"ready\"" },
+      "Do": [[
+        {
+          "Id": "LogApproval",
+          "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+          "Inputs": { "Message": "\"Manifest is ready; approving checks\"" },
+          "NextStepId": "SetApproval"
+        },
+        {
+          "Id": "SetApproval",
+          "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+          "Inputs": { "Value": "\"approved\"" },
+          "Outputs": { "approval": "step.Result" }
+        }
+      ]],
+      "NextStepId": "ParallelPreparation"
+    },
+    {
+      "Id": "ParallelPreparation",
+      "StepType": "WorkflowCore.Primitives.Sequence, WorkflowCore",
+      "Do": [
+        [
+          {
+            "Id": "InspectDotnet",
+            "StepType": "WorkflowCli.Steps.RunProcess, WorkflowCli",
+            "Inputs": { "FileName": "\"dotnet\"", "Arguments": "\"--version\"", "TimeoutSeconds": "20" },
+            "Outputs": { "sdkVersion": "step.StandardOutput", "sdkExitCode": "step.ExitCode" },
+            "NextStepId": "LogSdk"
+          },
+          {
+            "Id": "LogSdk",
+            "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+            "Inputs": { "Message": "data[\"sdkVersion\"]" }
+          }
+        ],
+        [
+          {
+            "Id": "WaitBriefly",
+            "StepType": "WorkflowCore.Primitives.Delay, WorkflowCore",
+            "Inputs": { "Period": "TimeSpan.FromMilliseconds(100)" },
+            "NextStepId": "LogParallelBranch"
+          },
+          {
+            "Id": "LogParallelBranch",
+            "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+            "Inputs": { "Message": "\"Parallel preparation completed\"" }
+          }
+        ]
+      ],
+      "NextStepId": "CheckApproval"
+    },
+    {
+      "Id": "CheckApproval",
+      "StepType": "WorkflowCli.Steps.AssertEqual, WorkflowCli",
+      "Inputs": { "Actual": "data[\"approval\"]", "Expected": "\"approved\"" },
+      "NextStepId": "ForEachCheck"
+    },
+    {
+      "Id": "ForEachCheck",
+      "StepType": "WorkflowCore.Primitives.Foreach, WorkflowCore",
+      "Inputs": { "Collection": "data[\"checks\"]" },
+      "Do": [[
+        {
+          "Id": "LogCheck",
+          "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+          "Inputs": { "Message": "context.Item" }
+        }
+      ]],
+      "NextStepId": "WaitForCheck"
+    },
+    {
+      "Id": "WaitForCheck",
+      "StepType": "WorkflowCore.Primitives.While, WorkflowCore",
+      "Inputs": { "Condition": "string(data[\"pendingCheck\"]) == \"pending\"" },
+      "Do": [[
+        {
+          "Id": "CompleteCheck",
+          "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+          "Inputs": { "Value": "\"complete\"" },
+          "Outputs": { "pendingCheck": "step.Result" },
+          "NextStepId": "LogCompletedCheck"
+        },
+        {
+          "Id": "LogCompletedCheck",
+          "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+          "Inputs": { "Message": "\"Pending check completed\"" }
+        }
+      ]],
+      "NextStepId": "ComposeStatus"
+    },
+    {
+      "Id": "ComposeStatus",
+      "StepType": "WorkflowCli.Steps.Concat, WorkflowCli",
+      "Inputs": { "Left": "data[\"project\"]", "Separator": "\" | \"", "Right": "data[\"stage\"]" },
+      "Outputs": { "rawStatus": "step.Result" },
+      "NextStepId": "EmphasizeStatus"
+    },
+    {
+      "Id": "EmphasizeStatus",
+      "StepType": "WorkflowCli.Steps.Replace, WorkflowCli",
+      "Inputs": { "Text": "data[\"rawStatus\"]", "OldValue": "\"ready\"", "NewValue": "\"READY\"" },
+      "Outputs": { "status": "step.Result" },
+      "NextStepId": "ComposeReport"
+    },
+    {
+      "Id": "ComposeReport",
+      "StepType": "WorkflowCli.Steps.Concat, WorkflowCli",
+      "Inputs": { "Left": "data[\"status\"]", "Separator": "\" | \"", "Right": "data[\"approval\"]" },
+      "Outputs": { "report": "step.Result" },
+      "NextStepId": "WriteReport"
+    },
+    {
+      "Id": "WriteReport",
+      "StepType": "WorkflowCli.Steps.WriteFile, WorkflowCli",
+      "Inputs": { "Path": "data[\"outputFile\"]", "Content": "data[\"report\"]", "Append": "false" },
+      "NextStepId": "ReadReport"
+    },
+    {
+      "Id": "ReadReport",
+      "StepType": "WorkflowCli.Steps.ReadFile, WorkflowCli",
+      "Inputs": { "Path": "data[\"outputFile\"]" },
+      "Outputs": { "readReport": "step.Content" },
+      "NextStepId": "VerifyReport"
+    },
+    {
+      "Id": "VerifyReport",
+      "StepType": "WorkflowCli.Steps.AssertEqual, WorkflowCli",
+      "Inputs": { "Actual": "data[\"readReport\"]", "Expected": "data[\"report\"]" },
+      "NextStepId": "Finish"
+    },
+    {
+      "Id": "Finish",
+      "StepType": "WorkflowCli.Steps.Log, WorkflowCli",
+      "Inputs": { "Message": "data[\"readReport\"]" }
+    }
+  ]
+}

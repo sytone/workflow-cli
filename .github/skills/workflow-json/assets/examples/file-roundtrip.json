@@ -1,0 +1,18 @@
+{
+  "Id": "FileRoundTrip",
+  "Version": 1,
+  "Steps": [
+    {
+      "Id": "Write",
+      "StepType": "WorkflowCli.Steps.WriteFile, WorkflowCli",
+      "Inputs": { "Path": "data[\"path\"]", "Content": "data[\"content\"]" },
+      "NextStepId": "Read"
+    },
+    {
+      "Id": "Read",
+      "StepType": "WorkflowCli.Steps.ReadFile, WorkflowCli",
+      "Inputs": { "Path": "data[\"path\"]" },
+      "Outputs": { "readContent": "step.Content" }
+    }
+  ]
+}

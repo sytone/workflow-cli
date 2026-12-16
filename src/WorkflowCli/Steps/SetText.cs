@@ -4,7 +4,9 @@ using WorkflowCore.Models;
 namespace WorkflowCli.Steps;
 
 /// <summary>Copies text into an output so a workflow expression can assign it to shared data.</summary>
-[DiagramStep("Set text", "Copy a text value to the result.")]
+[DiagramStep("Set text", "Copy a text value to the result.",
+    Guidance = "Use to assign text into shared workflow state. Value defaults to empty text. Bind Result through Outputs; setting Value alone does not write a data field. This step does not create a separate output object.",
+    Example = """{"Inputs":{"Value":"\"ready\""},"Outputs":{"status":"step.Result"}}""")]
 public sealed class SetText : StepBody
 {
     /// <summary>Gets or sets the text supplied by a workflow expression.</summary>

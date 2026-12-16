@@ -47,7 +47,8 @@ Run `dotnet tool uninstall --global BotNexus.WorkflowCli` to uninstall.
 ```text
 workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--allow-process]
 workflow-cli validate <workflow.json>
-workflow-cli steps
+workflow-cli steps [--references <directory>]
+workflow-cli skill export <directory>
 workflow-cli tui [--timeout <seconds>] [--allow-process]
 workflow-cli editor [workflow.json] [--no-browser]
 workflow-cli diagram new <diagram.drawio> <workflow-id> [--force]
@@ -312,6 +313,146 @@ the application. `examples\hello.json` demonstrates data passing, and
 `examples\file-roundtrip.json` demonstrates file I/O. Workflow Core's
 `WorkflowCore.Primitives.If`, `While`, `Foreach`, `Sequence`, `Delay`, and
 other engine primitives can be used with the upstream DSL.
+
+### Agent authoring skill
+
+The repository includes a discoverable
+[`workflow-json` skill](.github/skills/workflow-json/SKILL.md) under
+`.github/skills`. In a supporting agent client, invoke `/workflow-json` or ask
+the agent to create a Workflow CLI JSON workflow. Reload the agent's skill
+catalog or start a new session if a newly added skill is not yet listed.
+
+Agents start with the generated [step index](.github/skills/workflow-json/references/index.md),
+scan summaries, then load only the linked step pages they need. Each page contains
+the exact executable type, reflected CLR input/output types, binding descriptions,
+usage constraints, and an expression-based JSON step example.
+
+The entire skill directory is portable. Copy it to a supported workspace or user
+skill location, or export it using the installed .NET tool:
+
+```powershell
+workflow-cli skill export "$HOME\.copilot\skills\workflow-json"
+```
+
+The bundle includes `references\guide.md` exported from this README,
+`references\onboarding.md` exported from the setup section below, and complete
+JSON examples under `assets\examples`. All Markdown links stay within the skill
+or point to external documentation. Authoring does not require the source
+checkout; running or validating a workflow requires the CLI. The .NET tool embeds
+the canonical skill, README, and examples so it can export without source files,
+Git, or Node.js.
+
+Every normal CLI build regenerates this bundle from `DiagramStep` attributes,
+`DiagramInput` / `DiagramOutput` attributes, and reflected properties. Add
+`Guidance` and an `Example` JSON step fragment to a local step's `DiagramStep`
+attribute; omit `Id` and `StepType` because the generator supplies them. Extend
+the existing primitive metadata in `StepCatalog` for upstream types that cannot
+be annotated. The build compiles all examples through the DSL without executing
+them and fails on missing guidance or invalid examples. No separate registration
+list or hand-maintained step inventory is needed.
+
+Unchanged files keep their timestamps. A `.workflow-cli-generated.json` manifest
+tracks content hashes so removed generated files can be cleaned up safely,
+including JSON assets that cannot carry Markdown ownership comments. Modified
+exports and hand-written filename collisions fail rather than being overwritten.
+Unrelated hand-written files are preserved. Do not edit generated pages or assets
+directly; customize copies outside the managed bundle.
+
+Set `WorkflowSkillDirectory` to redirect a build's complete skill export. The
+existing `SkillStepReferencesDirectory` override still selects a step-only export,
+as does `workflow-cli steps --references <directory>`; neither is a replacement
+for `skill export` when distributing the complete bundle. IDE design-time builds
+do not run either generator.
+
+<!-- skill-onboarding:start -->
+### Portable skill onboarding
+
+The skill is self-contained for authoring. Install the CLI separately to compile
+or execute workflow definitions. Do not install tools, change PATH, or change
+agent configuration without the user's approval.
+
+**Install the .NET tool**
+
+Install the .NET 10 SDK (or a compatible SDK plus the .NET 10 runtime). Obtain
+`BotNexus.WorkflowCli` from the maintainer's approved package feed or a directory
+containing the supplied `.nupkg`. Publication on the public NuGet feed is not
+assumed. This example uses a local package directory; substitute the actual feed
+or directory supplied by the maintainer:
+
+```powershell
+dotnet --info
+dotnet tool install --global BotNexus.WorkflowCli --add-source 'C:\packages\workflow-cli'
+workflow-cli --help
+```
+
+If installed already, use `dotnet tool update --global BotNexus.WorkflowCli`
+with the same `--add-source` instead. For command-not-found errors, inspect
+`dotnet tool list --global` and the user's `.dotnet\tools` PATH entry. Open a new
+terminal after an approved PATH change. Node.js and Git are not needed to use
+the installed tool. PowerShell 7 `pwsh` is needed only for workflows using the
+PowerShell step.
+
+**Install or refresh the skill**
+
+Choose a skill location supported by the agent client. For example, Copilot user
+skills can live under `$HOME\.copilot\skills`; a workspace can use `.github\skills`.
+Export the whole skill, not only its Markdown step references:
+
+```powershell
+$skill = Join-Path $HOME '.copilot\skills\workflow-json'
+workflow-cli skill export $skill
+```
+
+Alternatively copy the entire supplied `workflow-json` folder, including
+`assets`, `references`, and `.workflow-cli-generated.json`. Reload the agent's
+skill catalog or start a new session. Never rely on paths outside that folder.
+Read the bundled step index first; load only the pages needed for the workflow.
+The bundled guide's sections about building and developing the project apply
+only to source checkouts, not to ordinary skill consumers.
+
+If files are missing or the tool version has changed, rerun `skill export` using
+the same CLI installation that will validate/run the workflows. Export reports
+conflicts when managed files were customized. Back up those changes and export
+to a fresh directory, then keep custom workflows outside the managed bundle.
+Do not delete or bypass the ownership manifest to force an overwrite.
+
+**Check the installation safely**
+
+Resolve bundled assets from the skill folder, not the caller's current directory:
+
+```powershell
+workflow-cli validate (Join-Path $skill 'assets\examples\hello.json')
+workflow-cli run (Join-Path $skill 'assets\examples\hello.json') --data (Join-Path $skill 'assets\examples\hello-data.json') --timeout 30
+```
+
+The expected final JSON includes `"greeting": "Hello, BotNexus"`. This example
+does not launch tools, call HTTP endpoints, or write files. Other bundled examples
+may have side effects or require a local server; inspect their guide instructions
+and data before running them. Run file/process examples from an approved scratch
+directory, not the installed skill directory.
+
+**Build from source only when needed**
+
+Obtain the actual repository URL from the maintainer; do not guess a public
+repository or assume it matches the package name. Replace the URL below before
+running these commands. Source builds require Node.js/npm in addition to .NET:
+
+```powershell
+$repositoryUrl = 'MAINTAINER-SUPPLIED-REPOSITORY-URL'
+git clone $repositoryUrl workflow-cli
+Set-Location .\workflow-cli
+npm ci --prefix react-flow-editor
+dotnet pack .\src\WorkflowCli -c Release -o .\artifacts
+dotnet tool install --global BotNexus.WorkflowCli --add-source .\artifacts
+```
+
+Use `dotnet tool update` instead of install for an existing installation. Packing
+increments the patch version. A normal build exports the portable skill under
+`.github\skills\workflow-json`; export again from the installed tool when deploying
+the skill elsewhere. Step metadata, the README, and `examples` are the canonical
+sources. Change those sources and rebuild rather than maintaining copied skill
+documentation or templates manually.
+<!-- skill-onboarding:end -->
 
 ## Included steps
 

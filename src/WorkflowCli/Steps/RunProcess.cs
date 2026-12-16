@@ -9,7 +9,13 @@ namespace WorkflowCli.Steps;
 
 /// <summary>Runs an explicitly permitted local process so workflows can prototype external tooling.</summary>
 /// <param name="settings">Run policy and cancellation shared with the workflow host.</param>
-[DiagramStep("Run process", "Run an external process; requires --allow-process.")]
+[DiagramStep("Run process", "Run an external process; requires --allow-process.",
+    Guidance = """
+        Use for trusted external tools. Requires explicit --allow-process on the run/server host. FileName starts directly without an implicit shell. Arguments follows .NET/platform command-line quoting, not PowerShell expansion.
+        WorkingDirectory defaults to the host's current directory. TimeoutSeconds defaults to 60 (allowed range 1-3600). Cancellation or timeout attempts to stop the process tree. A nonzero exit fails before output bindings are applied.
+        Make external side effects replay-safe. Windows job containment prevents background descendants from outliving the step or CLI host; use a separately managed service for long-lived work. Host-crash containment is not implemented for Linux/macOS. The example requires dotnet on PATH.
+        """,
+    Example = """{"Inputs":{"FileName":"\"dotnet\"","Arguments":"\"--version\"","TimeoutSeconds":"30"},"Outputs":{"version":"step.StandardOutput","exitCode":"step.ExitCode"}}""")]
 public sealed class RunProcess(RunSettings settings) : StepBodyAsync
 {
     /// <summary>Gets or sets the executable to start directly, without an implicit shell.</summary>

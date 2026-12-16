@@ -10,14 +10,21 @@
     <PackageId>BotNexus.WorkflowCli</PackageId>
     <Version>0.1.5</Version>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <WorkflowSkillDirectory Condition="'$(WorkflowSkillDirectory)' == ''">$(MSBuildProjectDirectory)\..\..\.github\skills\workflow-json</WorkflowSkillDirectory>
+    <SkillStepReferencesDirectory Condition="'$(SkillStepReferencesDirectory)' == ''">$(WorkflowSkillDirectory)\references</SkillStepReferencesDirectory>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Terminal.Gui" Version="2.0.1" />
     <PackageReference Include="WorkflowCore.DSL" Version="3.22.0" />
-    <PackageReference Include="WorkflowCore.Persistence.Sqlite" Version="3.22.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.0" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <PackageReference Include="WorkflowCore.Persistence.Sqlite" Version="3.22.0" />
+    <EmbeddedResource Include="..\..\.github\skills\workflow-json\SKILL.md" LogicalName="WorkflowCli.Skill/SKILL.md" />
+    <EmbeddedResource Include="..\..\README.md" LogicalName="WorkflowCli.Skill/README.md" />
+    <EmbeddedResource Include="..\..\examples\**\*.json">
+      <LogicalName>WorkflowCli.Skill/examples/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <!-- Reserve a new package version before NuGet calculates pack outputs or builds the tool. -->
@@ -41,6 +48,14 @@
         <LogicalName>WorkflowCli.Editor/%(_EditorAsset.RecursiveDir)%(_EditorAsset.Filename)%(_EditorAsset.Extension)</LogicalName>
       </EmbeddedResource>
     </ItemGroup>
+  </Target>
+
+  <!-- Run the compiled tool, not dotnet run, so generation cannot recursively invoke this build. -->
+  <Target Name="GenerateSkillStepReferences" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Condition="'$(SkillStepReferencesDirectory)' == '$(WorkflowSkillDirectory)\references'"
+          Command="dotnet &quot;$(TargetPath)&quot; skill export &quot;$(WorkflowSkillDirectory)&quot;" />
+    <Exec Condition="'$(SkillStepReferencesDirectory)' != '$(WorkflowSkillDirectory)\references'"
+          Command="dotnet &quot;$(TargetPath)&quot; steps --references &quot;$(SkillStepReferencesDirectory)&quot;" />
   </Target>
 
 </Project>

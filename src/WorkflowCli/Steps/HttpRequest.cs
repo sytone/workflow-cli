@@ -8,7 +8,12 @@ namespace WorkflowCli.Steps;
 
 /// <summary>Sends HTTP requests from workflows and exposes successful responses to later steps.</summary>
 /// <param name="settings">Run cancellation shared with the host, so requests stop when the workflow is cancelled.</param>
-[DiagramStep("HTTP request", "Send an HTTP request and read its response.")]
+[DiagramStep("HTTP request", "Send an HTTP request and read its response.",
+    Guidance = """
+        Use for HTTP integrations. Bind Url to an authorized endpoint. Method defaults to GET, ContentType to application/json, and TimeoutSeconds to 30 (allowed range 1-3600). Empty Body sends no request body.
+        Headers is an object of string-valued request headers, not JSON object text. Invalid request headers fail. Non-2xx responses fail before output bindings are applied. Response is text; use JsonExtract for structured payloads. Treat URLs, headers, and bodies as sensitive when appropriate. Make mutating requests idempotent before enabling retries. The example endpoint must be provided before execution.
+        """,
+    Example = """{"Inputs":{"Url":"data[\"endpoint\"]","Method":"\"GET\"","Headers":{"X-Workflow-Client":"prototype"},"TimeoutSeconds":"30"},"Outputs":{"statusCode":"step.StatusCode","response":"step.Response"}}""")]
 public sealed class HttpRequest(RunSettings settings) : StepBodyAsync
 {
     private static readonly HttpClient Client = new();
