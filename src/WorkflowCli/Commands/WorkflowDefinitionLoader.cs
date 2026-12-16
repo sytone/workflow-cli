@@ -8,22 +8,28 @@ using WorkflowCli.Steps;
 
 namespace WorkflowCli.Commands;
 
-/// <summary>Shares definition defaults and engine configuration between run and validation commands.</summary>
+/// <summary>Shares definition defaults and engine configuration between standalone commands and the durable server.</summary>
 internal static class WorkflowDefinitionLoader
 {
     /// <summary>Reads workflow JSON and supplies CLI defaults only when the definition omits them.</summary>
     public static async Task<JObject> ReadAsync(string path)
     {
         var source = JObject.Parse(await File.ReadAllTextAsync(path));
-        if (source["DataType"] is null)
-            source["DataType"] = "WorkflowCli.WorkflowData, WorkflowCli";
-        if (source["DefaultErrorBehavior"] is null)
-            source["DefaultErrorBehavior"] = "Terminate";
+        ApplyDefaults(source);
         return source;
     }
 
-    /// <summary>Builds a disposable Workflow Core provider with the run's process policy and cancellation token.</summary>
-    public static ServiceProvider CreateProvider(bool allowProcess, CancellationToken cancellationToken)
+    /// <summary>Shares data defaults while allowing a long-lived host to choose a recoverable failure policy.</summary>
+    internal static void ApplyDefaults(JObject source, string errorBehavior = "Terminate")
+    {
+        if (source["DataType"] is null)
+            source["DataType"] = "WorkflowCli.WorkflowData, WorkflowCli";
+        if (source["DefaultErrorBehavior"] is null)
+            source["DefaultErrorBehavior"] = errorBehavior;
+    }
+
+    /// <summary>Builds a provider with shared process policy, optionally using native SQLite storage instead of memory.</summary>
+    public static ServiceProvider CreateProvider(bool allowProcess, CancellationToken cancellationToken, string? sqliteConnection = null)
     {
         var services = new ServiceCollection();
         services.AddLogging(builder => builder.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace)
@@ -32,6 +38,8 @@ internal static class WorkflowDefinitionLoader
         {
             options.UsePollInterval(TimeSpan.FromMilliseconds(100));
             options.UseIdleTime(TimeSpan.FromMilliseconds(50));
+            if (sqliteConnection is not null)
+                options.UseSqlite(sqliteConnection, canCreateDB: true);
         });
         services.AddWorkflowDSL();
         services.AddSingleton(new RunSettings(allowProcess, cancellationToken));

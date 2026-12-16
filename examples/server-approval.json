@@ -1,0 +1,31 @@
+{
+  "Id": "DurableApproval",
+  "Version": 1,
+  "DefaultErrorBehavior": "Retry",
+  "DefaultErrorRetryInterval": "00:00:05",
+  "Description": "Waits durably for an approval event, then wakes after a timer and produces a result.",
+  "Steps": [
+    {
+      "Id": "WaitForApproval",
+      "StepType": "WorkflowCore.Primitives.WaitFor, WorkflowCore",
+      "Inputs": {
+        "EventName": "\"approval\"",
+        "EventKey": "data[\"correlationId\"]"
+      },
+      "Outputs": { "approval": "step.EventData" },
+      "NextStepId": "Cooldown"
+    },
+    {
+      "Id": "Cooldown",
+      "StepType": "WorkflowCore.Primitives.Delay, WorkflowCore",
+      "Inputs": { "Period": "TimeSpan.FromSeconds(10)" },
+      "NextStepId": "Done"
+    },
+    {
+      "Id": "Done",
+      "StepType": "WorkflowCli.Steps.SetText, WorkflowCli",
+      "Inputs": { "Value": "\"Approval received; timer completed\"" },
+      "Outputs": { "result": "step.Result" }
+    }
+  ]
+}

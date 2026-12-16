@@ -177,7 +177,7 @@ PowerShell 7 (`pwsh`) and `dotnet` must be available on PATH.
 ### draw.io diagrams
 
 The CLI can generate a draw.io library from the annotated built-in step classes
-and Workflow Core's `Decide` (If / else), `If`, `While`, `Foreach`, `Sequence`, and `Delay` primitives
+and Workflow Core's native `Decide`, `If`, `While`, `Foreach`, `Sequence`, and `Delay` primitives
 and convert between Workflow Core JSON and a versioned `.drawio` convention.
 For example:
 
@@ -326,6 +326,7 @@ Properties listed under outputs can be mapped to workflow data via `Outputs`.
 | `Replace` | `Text`, `OldValue`, `NewValue` | `Result`: ordinal replacement. Empty `OldValue` fails. |
 | `JsonExtract` | `Json`, `Path` (Newtonsoft JSONPath) | `Result`: string value or compact JSON; missing path fails. |
 | `AssertEqual` | `Actual`, `Expected` | Fails the step unless strings match ordinally. |
+| `IfElse` | Boolean `Expression` (default false) | Boolean wrapper over native `Decide`; use complementary `SelectNextStep` conditions against the saved `outcome`. Shown as **If / else**. |
 | `ReadFile` | `Path` | `Content`: UTF-8 text. Missing files fail. |
 | `WriteFile` | `Path`, `Content`, `Append` (default false) | Writes UTF-8 text; overwrites unless appending. Parent directory must exist. |
 | `HttpRequest` | `Url`, `Method` (default GET), `Body`, `ContentType` (default application/json), `Headers` (object), `TimeoutSeconds` (default 30) | `StatusCode`, `Response`; non-2xx responses fail the step. Header names must be request headers. |
@@ -336,15 +337,26 @@ HTTP and process timeouts must be 1–3600 seconds. `RunProcess` starts an
 executable directly without a shell; argument quoting follows .NET/platform
 rules. Explicitly invoking a shell is possible only when the executable itself
 is a shell. The CLI attempts to stop the process tree on cancellation or timeout.
+On Windows, inherited job objects also terminate tool descendants when the CLI
+host dies, or when their process step exits (successfully or otherwise). A small
+internal CLI launcher establishes the step's job **before** starting the tool,
+avoiding a spawn/assignment race. Background children cannot outlive their step;
+use an externally managed service for deliberately long-lived tools. Hosting
+restrictions that prevent job assignment fail the step explicitly. These jobs
+are lifetime management, not a sandbox, and do not control services, remote
+processes, or work delegated outside the descendant tree. Host-crash containment
+on Linux/macOS is not implemented; cancellation/timeout still attempts tree cleanup.
 HTTP request bodies are sent only when `Body` is nonempty.
 
-### PowerShell and true/else examples
+### PowerShell and decision examples
 
 ```powershell
 workflow-cli validate examples\powershell.json
 workflow-cli run examples\powershell.json --allow-process
 workflow-cli editor examples\if-else.json
 workflow-cli run examples\if-else.json
+workflow-cli editor examples\decide.json
+workflow-cli run examples\decide.json
 ```
 
 `RunPowerShell` runs without profiles or interactive prompts. `ParametersJson` is
@@ -365,14 +377,32 @@ failure that should fail the workflow. Timeout/cancellation attempts to kill the
 entire process tree, but cannot undo external side effects. If `pwsh` is missing,
 install PowerShell 7 or correct PATH; the step fails rather than falling back.
 
-In the editor, choose **If / else** for Workflow Core's native `Decide`. Set its
+The editor exposes two distinct step types from the shared CLI catalog:
+
+- **Decide** is `WorkflowCore.Primitives.Decide, WorkflowCore`, the native,
+  general-purpose primitive. Its `Expression` produces an outcome of any type.
+  Add conditional connections under **Connections**, or edit `SelectNextStep`
+  in JSON, comparing the saved `outcome` with the desired cases. Each matching
+  condition can run; use mutually exclusive conditions for a single choice.
+  There is no implicit default/else path. A normal `NextStepId`, if supplied,
+  runs unconditionally. [`decide.json`](examples/decide.json) demonstrates text
+  outcomes and an explicitly configured default.
+- **If / else** is `WorkflowCli.Steps.IfElse, WorkflowCli`, a Boolean-specific
+  wrapper that delegates outcome creation to native `Decide`. It adds the paired
+  true/else editor controls, not a separate branching engine.
+
+For **If / else**, set its
 Boolean `Expression` input, then select both outgoing targets under **True / else
 paths**. The editor creates complementary `SelectNextStep` expressions against
 the saved `outcome`; it does not evaluate the condition again. Connect each branch
 end to a shared continuation explicitly. Existing custom routing is preserved for
 JSON editing, not silently replaced. The older `If` still runs all its `Do`
 branches when true and skips them all when false; its second branch is not else.
-[`if-else.json`](examples/if-else.json) demonstrates this native routing.
+[`if-else.json`](examples/if-else.json) demonstrates the wrapper. Existing JSON
+using native `Decide` for Boolean true/else routing still runs unchanged; its
+routing can be edited through Connections or JSON. The paired controls apply to
+the explicit `IfElse` step. The if/else and complete-showcase examples are version
+2 to keep their updated definitions distinct from previously saved version 1.
 
 ## Workflow persistence
 
@@ -385,11 +415,146 @@ unfinished instances after restart. Event waits and timers need not keep a scrip
 or thread alive. The records also support instance inspection and engine
 suspend/resume/terminate operations; provider capabilities and retention vary.
 
-**This CLI currently uses the default in-memory provider.** Each `run` starts a
-new instance, prints its final data on success, and stops its host. There is no
-configured on-disk database, cross-process resume command, or persistent history.
-Durable storage/host lifecycle support would need to be added explicitly; merely
-putting a database file beside a workflow does not enable it.
+**Use `server` for durable execution.** The server uses the official Workflow Core
+SQLite provider, saving native instance state and immutable JSON definitions in
+`workflow.db` inside its state directory. Saved definitions load before workers
+start, so recovery does not require the original workflow/data files. Use the
+same CLI build/step implementations when recovering existing instances.
+The original `run` command remains a standalone, bounded, in-memory execution
+for compatibility; use `instance start` for durable background execution.
+
+### Start the execution server and dashboard
+
+```powershell
+workflow-cli server --state-dir .workflow-cli --allow-process
+```
+
+This opens the **execution console**, separate from the definition editor.
+It can load local workflow/data JSON files or saved definitions, configure the
+default error behavior and retry interval, and start instances. It displays
+instance progress/data, step states and retry counts, errors, timers/wake-ups,
+events, subscriptions, scheduled engine commands, and effective definitions.
+It refreshes every two seconds and explicitly reports lost connections/stale state.
+Lifecycle controls suspend, resume/retry, or permanently terminate instances.
+
+Omit `--allow-process` to disable the included process/PowerShell steps.
+The server's opt-in is the permission boundary; submissions cannot enable it.
+Use `--no-browser` for agents and `--port 8080` for a fixed loopback port
+(default: an available ephemeral port). Only one server may own a state directory;
+another process fails rather than competing for the same database.
+
+Ctrl+C stops the server. Restart with the **same `--state-dir` and execution-policy
+flags** to recover
+runnable instances, retry deadlines, timers and event waits. Persisted completed
+steps remain complete; an interrupted step resumes from its last committed
+engine checkpoint, not from the middle of its script. Suspended instances remain suspended until
+explicitly resumed. Reboot recovery requires starting the server again (manually
+or with your OS's service/task manager); this command does not install an OS service.
+Relative file/process paths use the server's working directory, so restart from
+the same directory or use absolute paths in your definitions/data.
+
+### Agent-friendly instance commands
+
+Copy the **private URL printed by `server`** into `$server`; a fresh random
+capability URL is generated on each server startup. The URL may include
+`?executions`; the CLI accepts that dashboard URL directly.
+
+```powershell
+$server = 'http://127.0.0.1:8080/PASTE-THE-PRINTED-TOKEN/'
+$started = workflow-cli instance start examples\server-approval.json --data examples\server-data.json --reference build-42 --server $server | ConvertFrom-Json
+workflow-cli instance list --server $server
+workflow-cli instance status $started.id --server $server
+workflow-cli instance publish --name approval --key build-42 --server $server
+workflow-cli instance events --server $server
+workflow-cli instance subscriptions --server $server
+workflow-cli instance schedule --server $server
+workflow-cli instance definitions --server $server
+```
+
+The [approval example](examples/server-approval.json) waits on an event, then
+on a ten-second timer; stop/restart the server during either wait to inspect
+recovery. [Its input data](examples/server-data.json) supplies the correlation key.
+`WaitFor` is an upstream DSL primitive; types not in the visual catalog can still
+be edited in JSON. Publish accepts `--data event.json` for any JSON payload and
+`--at 2026-12-14T20:00:00Z` for future delivery. Instance start accepts object-shaped
+`--data input.json`. Each start creates a **new** instance; the CLI does not
+silently repeat failed network submissions.
+
+When no `--reference` is supplied, the CLI generates a unique correlation reference.
+If the start response is lost, its error reports an **unknown outcome** and that
+reference. Reconcile before resubmitting:
+
+```powershell
+workflow-cli instance list --reference 'REFERENCE-FROM-THE-ERROR' --server $server
+```
+
+The filter is an exact match and applies before paging/counting. The dashboard
+also generates a reference for an empty field, retains it on a failed submission,
+and offers **Find this reference** / **Exact reference filter**. Direct API clients
+should supply their own unique reference. References are **not uniqueness-enforced
+idempotency keys**: repeating a start POST, even with the same reference, creates
+another instance. An interrupted or still-pending request can have an uncertain
+outcome; an empty immediate lookup alone does not prove that resubmission is safe.
+
+Use `instance suspend <id>`, `instance resume <id>`,
+`instance retry <id>`, or `instance terminate <id>` with `--server $server`.
+`retry` is an explicit alias for resuming a **suspended** instance; automatic
+retry deadlines are respected, not forcibly reset. Completed/terminated instances
+cannot be resumed. Suspend/terminate take effect between execution cycles; they
+do not forcibly interrupt a currently executing step or undo side effects.
+List/events/subscriptions/schedule accept `--skip 0 --take 50` (maximum 200).
+All management commands print JSON on stdout and fail with a nonzero exit code
+and explicit stderr on errors.
+An instance briefly locked by an engine worker can return HTTP 409; refresh and
+retry the control operation. Mutations are not automatically replayed by the UI
+or CLI.
+
+### Retry policy and definition versions
+
+Server registrations default to native `Retry` if `DefaultErrorBehavior` is absent;
+standalone `run` retains its existing default of `Terminate`. To wait for manual
+intervention, set `"DefaultErrorBehavior": "Suspend"` and then use resume/retry.
+Configure `"DefaultErrorRetryInterval": "00:00:05"` for five-second retries,
+or per-step `ErrorBehavior` / `RetryInterval` overrides in the upstream DSL.
+Retries use Workflow Core's scheduling and retain the instance/pointer history.
+There is no new retry-count limit or custom retry scheduler; use the workflow's
+own logic for bounded attempts/backoff when needed.
+
+An ID/version pair is immutable: registering identical content is safe, but
+changed content requires increasing `Version`. This includes retry configuration.
+Existing instances continue with the exact saved version; new versions do not
+silently change workflows in progress. Native error records are retained in SQLite;
+the instance endpoint/dashboard displays the most recent 100 errors.
+
+### Local management API and storage boundaries
+
+The dashboard and CLI share these routes beneath the private server URL:
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `api/health`, `api/definitions` | Server capabilities and saved definition sources. |
+| POST | `api/definitions` | Register a full JSON workflow definition. |
+| GET | `api/instances?skip=0&take=50&reference=build-42` | Bounded instance summaries and total count; reference filter is optional. |
+| POST | `api/instances` | Start with `definitionId`, integer `version`, optional object `data` and `reference`. |
+| GET | `api/instances/{id}` | Native state/data/pointers, step-ID map, errors, subscriptions and effective definition. |
+| POST | `api/instances/{id}/{suspend,resume,retry,terminate}` | Native lifecycle control with `{}` body. |
+| GET | `api/events`, `api/subscriptions`, `api/scheduled-commands` | Paginated read-only engine records. |
+| POST | `api/events` | Publish `name`, `key`, optional `data` and ISO-8601 `effectiveDate`. |
+
+POSTs require `Content-Type: application/json` and `X-WorkflowCli: 1`; browser
+requests must be same-origin. Payloads are limited to 16 MiB. The listener binds
+only `127.0.0.1`, validates Host and capability path, and does not enable CORS.
+Keep its URL private: possession authorizes workflow execution and management,
+not just viewing. This is a trusted **local**, single-owner tool, not a
+multi-user/network service. Use OS permissions to protect the state directory:
+definitions, workflow data and errors can contain sensitive values and are not
+encrypted. Back up the entire state directory with the server stopped.
+No automatic purge, database migrations, remote authentication or HA clustering
+is provided. Do not edit the engine database while it is running.
+Corrupt, inaccessible or read-only storage fails startup rather than reporting
+a ready engine or silently replacing the database. Storage errors during requests
+are explicit failures; worker storage failures are logged. Restore write
+capacity/access and restart the same state directory to recover committed state.
 
 The engine database is not a general application database or a complete business
 audit log. It does not snapshot an executing PowerShell process or resume partway
@@ -397,6 +562,32 @@ through a script. Recovery requires the same definitions/step code to be availab
 a step interrupted around an external side effect may run again, so scripts and
 other external operations should be idempotent. Persistence does not guarantee
 exactly-once execution of external commands.
+
+### Automated failure and recovery coverage
+
+Run `dotnet test tests\WorkflowCli.Tests\WorkflowCli.Tests.csproj` and
+`npm --prefix react-flow-editor test`. Acceptance tests launch real CLI processes
+with isolated temporary state, and clean up their own process handles/files.
+
+| Fault exercised | Verification |
+| --- | --- |
+| Host-only kill and whole-tree kill during active PowerShell/process execution | Old descendants stop; the original instance recovers; a committed predecessor is not repeated. Windows-only containment tests. |
+| External tool kill, successful exit with a background child, and process deadline | Descendants are reaped; failures/history are visible and suspended work can be retried. |
+| Genuine Ctrl+C during active execution | A test-owned private console receives the control event; graceful exit, child cleanup and same-instance recovery are verified for both runners. The shared console is never signalled. |
+| Crash during a timer, automatic retry or event wait | Definitions, data, deadlines, retry counts, subscriptions and delayed events survive restart. |
+| SQLite capacity exhaustion | A test-only startup hook sets a small native `max_page_count` on every connection to the disposable database. Actual `SQLITE_FULL` (13) is asserted during definition/instance writes and in-flight event delivery; repair/restart preserves valid state. No physical disk is filled. |
+| Corrupt database, read-only file and exclusive file handle | Startup rejects the fault without replacing state; after repair the saved workflow executes. Windows file-mode tests do not alter machine ACLs. |
+| Competing SQLite writer | An API write waits for a test-owned transaction to release its lock, then commits one valid definition. |
+| Writer killed with dirty, uncommitted pages and an on-disk rollback journal | SQLite rolls back the interrupted transaction; definitions remain usable and `PRAGMA integrity_check` returns `ok`. |
+| Partial upload disconnect and committed start with an unread/lost response | Partial input creates no instance; committed work remains discoverable by reference across restart. The agent sends one start POST and reports uncertainty rather than replaying it. |
+| Concurrent clients/native workers | Sixteen distinct instances, interleaved registrations/event publications and concurrent lifecycle controls recover without crossed data or lost delivered payloads. |
+
+These are reproducible process/storage fault tests, **not an exhaustive
+certification**. Actual machine reboot, sudden power loss, physical media/controller
+failure, OS service autostart, non-Windows process/console behavior, and sustained
+production-scale load have not been tested here. A process kill does not prove
+hardware flush guarantees. Validate those in a disposable VM and on the target
+deployment/storage stack before relying on this local prototyping tool operationally.
 
 ## Trust and safety
 

@@ -1,0 +1,26 @@
+.execution-app { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+.execution-app main { display: grid; grid-template-columns: minmax(290px, 360px) minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
+.execution-submit, .execution-monitor { padding: 18px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.execution-submit { background: white; border-right: 1px solid #d5deea; }
+.execution-app label { display: block; font-weight: 600; margin: 12px 0; }
+.execution-app textarea { min-height: 230px; }
+.execution-app .execution-data { min-height: 100px; }
+.execution-app p { overflow-wrap: anywhere; color: #435d79; }
+.execution-app header p { color: #d3e2f5; }
+.execution-app h2 { margin-top: 16px; }
+.execution-app pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #e8eef6; padding: 12px; border-radius: 5px; font-size: 12px; max-height: 400px; overflow: auto; }
+.execution-app details { margin: 15px 0; }
+.execution-app summary { font-weight: 600; cursor: pointer; }
+.execution-table { width: 100%; overflow-x: auto; }
+.execution-app table { width: 100%; border-collapse: collapse; background: white; text-align: left; font-size: 12px; }
+.execution-app th, .execution-app td { padding: 10px; border-bottom: 1px solid #d5deea; vertical-align: top; overflow-wrap: anywhere; min-width: 90px; }
+.execution-app td small { display: block; font-size: 10px; margin-top: 6px; }
+.execution-app tr.selected { background: #dceafa; }
+.execution-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.execution-event-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 15px; }
+@media (max-width: 900px) {
+  .execution-app { height: auto; min-height: 100dvh; overflow: visible; }
+  .execution-app main { display: flex; flex-direction: column; overflow: visible; }
+  .execution-submit, .execution-monitor { overflow: visible; }
+  .execution-event-form { grid-template-columns: 1fr; }
+}

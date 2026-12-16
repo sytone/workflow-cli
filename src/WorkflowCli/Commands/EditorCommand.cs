@@ -113,18 +113,21 @@ internal sealed class EditorServer : IDisposable
     private readonly byte[] catalog;
     private readonly byte[] workflow;
     private readonly IReadOnlyDictionary<string, string> assets;
+    private readonly Func<HttpListenerContext, CancellationToken, Task<bool>>? api;
 
     /// <summary>Gets the unguessable local address needed to access this editor session.</summary>
     internal Uri Address { get; }
 
     /// <summary>Captures the listener and startup data for one private editor session.</summary>
-    private EditorServer(HttpListener listener, int port, string token, string catalog, string workflow)
+    private EditorServer(HttpListener listener, int port, string token, string catalog, string workflow,
+        Func<HttpListenerContext, CancellationToken, Task<bool>>? api)
     {
         this.listener = listener;
         prefix = $"/{token}/";
         Address = new Uri($"http://127.0.0.1:{port}{prefix}");
         this.catalog = Encoding.UTF8.GetBytes(catalog);
         this.workflow = Encoding.UTF8.GetBytes(workflow);
+        this.api = api;
         assets = typeof(EditorServer).Assembly.GetManifestResourceNames()
             .Where(name => name.StartsWith("WorkflowCli.Editor/", StringComparison.Ordinal))
             .ToDictionary(name => name["WorkflowCli.Editor/".Length..].Replace('\\', '/'), name => name, StringComparer.Ordinal);
@@ -133,18 +136,19 @@ internal sealed class EditorServer : IDisposable
     }
 
     /// <summary>Starts an ephemeral loopback listener and creates a cryptographically random session path.</summary>
-    internal static EditorServer Start(string catalog, string workflow)
+    internal static EditorServer Start(string catalog, string workflow,
+        Func<HttpListenerContext, CancellationToken, Task<bool>>? api = null, int port = 0)
     {
-        using var reservation = new TcpListener(IPAddress.Loopback, 0);
+        using var reservation = new TcpListener(IPAddress.Loopback, port);
         reservation.Start();
-        var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+        port = ((IPEndPoint)reservation.LocalEndpoint).Port;
         reservation.Stop();
         var listener = new HttpListener();
         try
         {
             listener.Prefixes.Add($"http://127.0.0.1:{port}/");
             listener.Start();
-            return new EditorServer(listener, port, RandomNumberGenerator.GetHexString(32), catalog, workflow);
+            return new EditorServer(listener, port, RandomNumberGenerator.GetHexString(32), catalog, workflow, api);
         }
         catch
         {
@@ -185,6 +189,10 @@ internal sealed class EditorServer : IDisposable
                 !string.Equals(request.UserHostName, Address.Authority, StringComparison.OrdinalIgnoreCase) ||
                 request.Url is null || !request.Url.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal))
                 response.StatusCode = 404;
+            else if (api is not null && await api(context, cancellationToken))
+            {
+                // Management routes share the editor's loopback, Host and capability checks.
+            }
             else if (request.HttpMethod != "GET")
                 response.StatusCode = 405;
             else

@@ -15,24 +15,7 @@ public static class WorkflowCommand
     public static async Task<WorkflowCommandResult> RunAsync(
         IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
-        var executable = Environment.ProcessPath
-            ?? throw new InvalidOperationException("Cannot determine the CLI executable path.");
-        var start = new ProcessStartInfo(executable)
-        {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        if (string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(Path.GetFileNameWithoutExtension(executable), "testhost", StringComparison.OrdinalIgnoreCase))
-        {
-            start.FileName = "dotnet";
-            start.ArgumentList.Add(typeof(Cli).Assembly.Location);
-        }
-        foreach (var argument in arguments)
-            start.ArgumentList.Add(argument);
-
+        var start = CreateStartInfo(arguments);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start workflow CLI.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
@@ -56,5 +39,29 @@ public static class WorkflowCommand
             throw;
         }
         return new WorkflowCommandResult(process.ExitCode, await output, await error);
+    }
+
+    /// <summary>Builds a self-invocation for either an apphost or dotnet without duplicating executable discovery.</summary>
+    internal static ProcessStartInfo CreateStartInfo(IReadOnlyList<string> arguments)
+    {
+        var executable = Environment.ProcessPath
+            ?? throw new InvalidOperationException("Cannot determine the CLI executable path.");
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        if (string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Path.GetFileNameWithoutExtension(executable), "testhost", StringComparison.OrdinalIgnoreCase))
+        {
+            start.FileName = "dotnet";
+            start.ArgumentList.Add(typeof(Cli).Assembly.Location);
+        }
+        foreach (var argument in arguments)
+            start.ArgumentList.Add(argument);
+
+        return start;
     }
 }

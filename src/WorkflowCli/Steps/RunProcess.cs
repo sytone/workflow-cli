@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text;
+using Newtonsoft.Json;
+using WorkflowCli.Commands;
 using WorkflowCore.Interface;
 using WorkflowCore.Models;
 
@@ -42,19 +44,21 @@ public sealed class RunProcess(RunSettings settings) : StepBodyAsync
             throw new InvalidOperationException("RunProcess requires --allow-process.");
         if (TimeoutSeconds is < 1 or > 3600)
             throw new ArgumentOutOfRangeException(nameof(TimeoutSeconds));
-        using var process = new Process
+        var start = new ProcessStartInfo(FileName, Arguments);
+        if (OperatingSystem.IsWindows())
         {
-            StartInfo = new ProcessStartInfo(FileName, Arguments)
-            {
-                WorkingDirectory = string.IsNullOrEmpty(WorkingDirectory) ? Environment.CurrentDirectory : WorkingDirectory,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = OutputEncoding,
-                StandardErrorEncoding = OutputEncoding,
-                CreateNoWindow = true
-            }
-        };
+            WindowsProcessLifetime.EnsureOwned();
+            var payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(new ProcessCommand.Invocation(FileName, Arguments))));
+            start = WorkflowCommand.CreateStartInfo([ProcessCommand.CommandName, payload]);
+        }
+        start.WorkingDirectory = string.IsNullOrEmpty(WorkingDirectory) ? Environment.CurrentDirectory : WorkingDirectory;
+        start.UseShellExecute = false;
+        start.RedirectStandardOutput = true;
+        start.RedirectStandardError = true;
+        start.StandardOutputEncoding = OutputEncoding;
+        start.StandardErrorEncoding = OutputEncoding;
+        start.CreateNoWindow = true;
+        using var process = new Process { StartInfo = start };
         process.Start();
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
@@ -75,6 +79,8 @@ public sealed class RunProcess(RunSettings settings) : StepBodyAsync
         try
         {
             await process.WaitForExitAsync(timeout.Token);
+            // Killing the child can signal process exit before the await observes cancellation.
+            timeout.Token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException)
         {
