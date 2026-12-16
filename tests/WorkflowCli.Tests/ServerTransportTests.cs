@@ -53,7 +53,15 @@ public sealed partial class ServerTests
                     await abandoned.GetStream().WriteAsync(body.AsMemory(0, completeRequest ? body.Length : body.Length / 2));
                     if (completeRequest)
                     {
-                        var committed = JObject.Parse(await server.Client.GetStringAsync($"api/instances?reference={reference}"));
+                        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        JObject committed;
+                        do
+                        {
+                            committed = JObject.Parse(await server.Client.GetStringAsync(
+                                $"api/instances?reference={reference}", deadline.Token));
+                            if ((int)committed["total"]! != 0) break;
+                            await Task.Delay(100, deadline.Token);
+                        } while (true);
                         Assert.Equal(1, (int)committed["total"]!);
                         id = (string)committed["items"]![0]!["id"]!;
                         // Deliberately never read the POST response: the caller cannot know whether it committed.
