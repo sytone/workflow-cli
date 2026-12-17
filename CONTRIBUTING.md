@@ -15,8 +15,10 @@ tests, and focused pull requests are welcome.
 
 ## Development setup
 
-Use the .NET 10 SDK, Node.js and npm. PowerShell 7 (`pwsh`) is required for
-PowerShell examples and related tests. Git is needed to work with a checkout.
+Use the .NET 10 SDK and Node.js with npm. The editor tests require Node.js
+22.12+ on the 22.x line, 24.x, or 26 and later. PowerShell 7 (`pwsh`) is
+required for PowerShell examples and related tests. Git is needed to work with
+a checkout.
 
 Fork and clone the repository, then create a branch for your change. From the
 repository root, install the editor's locked dependencies and run the CLI:
