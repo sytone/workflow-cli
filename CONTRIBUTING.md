@@ -106,6 +106,12 @@ packs of the same project. If an interrupted pack leaves
 `WorkflowCli.csproj.version.lock`, remove it only after confirming no pack is
 running for that project.
 
+Before distributing a package, verify its metadata, mapped debug source paths,
+and bundled license and notice files. Review
+[THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt) when shipped .NET dependencies
+change. Resolve the open attribution items in that file before publishing
+binaries. The editor build regenerates its notices from the npm lockfile.
+
 ## Submit a pull request
 
 1. Review the diff, including generated files, and remove unrelated changes.

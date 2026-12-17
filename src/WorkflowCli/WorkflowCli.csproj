@@ -9,8 +9,14 @@
     <ToolCommandName>workflow-cli</ToolCommandName>
     <PackageId>BotNexus.WorkflowCli</PackageId>
     <Version>0.1.5</Version>
+    <Authors>sytone</Authors>
+    <Description>An extensible Workflow Core JSON CLI for humans and agents, with a visual editor and durable local execution.</Description>
+    <PackageProjectUrl>https://github.com/sytone/workflow-cli</PackageProjectUrl>
+    <RepositoryUrl>$(PackageProjectUrl)</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PathMap Condition="'$(Configuration)' == 'Release' and '$(PathMap)' == ''">$(MSBuildProjectDirectory)=/_/src/WorkflowCli</PathMap>
     <WorkflowSkillDirectory Condition="'$(WorkflowSkillDirectory)' == ''">$(MSBuildProjectDirectory)\..\..\.github\skills\workflow-json</WorkflowSkillDirectory>
     <SkillStepReferencesDirectory Condition="'$(SkillStepReferencesDirectory)' == ''">$(WorkflowSkillDirectory)\references</SkillStepReferencesDirectory>
   </PropertyGroup>
@@ -20,6 +26,9 @@
     <PackageReference Include="WorkflowCore.DSL" Version="3.22.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.0" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\LICENSE" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\THIRD-PARTY-NOTICES.txt" />
+    <None Include="..\..\react-flow-editor\dist\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\EDITOR-THIRD-PARTY-NOTICES.txt" />
     <PackageReference Include="WorkflowCore.Persistence.Sqlite" Version="3.22.0" />
     <EmbeddedResource Include="..\..\.github\skills\workflow-json\SKILL.md" LogicalName="WorkflowCli.Skill/SKILL.md" />
     <EmbeddedResource Include="..\..\README.md" LogicalName="WorkflowCli.Skill/README.md" />
