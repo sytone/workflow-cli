@@ -41,6 +41,7 @@ Run `dotnet tool uninstall --global BotNexus.WorkflowCli` to uninstall.
 workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--allow-process]
 workflow-cli validate <workflow.json>
 workflow-cli steps [--references <directory>]
+workflow-cli skill install <directory>
 workflow-cli skill export <directory>
 workflow-cli tui [--timeout <seconds>] [--allow-process]
 workflow-cli editor [workflow.json] [--no-browser]
@@ -313,13 +314,15 @@ scan summaries, then load only the linked step pages they need. Each page contai
 the exact executable type, reflected CLR input/output types, binding descriptions,
 usage constraints, and an expression-based JSON step example.
 
-The entire skill directory is portable. Copy it to a supported workspace or user
-skill location, or export it using the installed .NET tool:
+The entire skill directory is portable. Install it to a directory named
+`workflow-json` in a supported workspace or user skill location:
 
 ```powershell
-workflow-cli skill export "$HOME\.copilot\skills\workflow-json"
+workflow-cli skill install "$HOME\.copilot\skills\workflow-json"
 ```
 
+The destination is the skill directory itself, not its parent. `skill export`
+accepts the same destination and remains available as an equivalent command.
 The bundle includes `references\guide.md` exported from this README,
 `references\onboarding.md` exported from the setup section below, and complete
 JSON examples under `assets\examples`. All Markdown links stay within the skill
@@ -336,7 +339,7 @@ Unrelated hand-written files are preserved. Do not edit generated pages or asset
 directly; customize copies outside the managed bundle.
 
 `workflow-cli steps --references <directory>` exports only step references; use
-`skill export` when distributing the complete bundle.
+`skill install` or `skill export` when distributing the complete bundle.
 
 <!-- skill-onboarding:start -->
 ### Portable skill onboarding

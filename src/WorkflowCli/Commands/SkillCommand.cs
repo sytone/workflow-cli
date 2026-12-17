@@ -5,17 +5,17 @@ public sealed class SkillCommand : ICliCommand
 {
     /// <summary>Gets the root verb for portable skill distribution.</summary>
     public string Name => "skill";
-    /// <summary>Gets the explicit destination syntax so exporting never changes agent settings implicitly.</summary>
-    public string Usage => "workflow-cli skill export <directory>";
+    /// <summary>Gets the explicit destination syntax so distribution never changes agent settings implicitly.</summary>
+    public string Usage => "workflow-cli skill <install|export> <directory>";
     /// <summary>Places skill distribution after workflow execution and management commands.</summary>
     public int HelpOrder => 8;
 
-    /// <summary>Exports canonical embedded content and reports collisions rather than overwriting customizations.</summary>
+    /// <summary>Installs or exports embedded content without overwriting customizations.</summary>
     public Task<int> ExecuteAsync(string[] args)
     {
-        if (args is not ["export", var directory]) throw new ArgumentException(Cli.Usage);
+        if (args is not [("install" or "export") and var action, var directory]) throw new ArgumentException(Cli.Usage);
         var count = SkillBundle.WriteDirectory(directory);
-        Console.WriteLine($"Exported {count} skill files to {Path.GetFullPath(directory)}");
+        Console.WriteLine($"{(action == "install" ? "Installed" : "Exported")} {count} skill files to {Path.GetFullPath(directory)}");
         return Task.FromResult(0);
     }
 }
