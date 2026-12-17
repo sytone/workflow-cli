@@ -10,8 +10,8 @@ tests, and focused pull requests are welcome.
   problem and approach before investing in an implementation.
 - Describe bugs with the expected and actual behavior, a minimal reproducible
   example, relevant versions and operating system, and sanitized diagnostics.
-- Discuss suspected security vulnerabilities privately with a maintainer. Do
-  not post credentials, private workflow data, or exploit details in public issues.
+- Report suspected vulnerabilities through the private channel in
+  [SECURITY.md](SECURITY.md), not in a public issue.
 
 ## Development setup
 
@@ -28,8 +28,8 @@ npm ci --prefix react-flow-editor
 dotnet run --project src\WorkflowCli -- run examples\hello.json --data examples\hello-data.json
 ```
 
-The lockfile's configured package sources must be accessible. The CLI build
-also builds the editor; Node.js is not required to run an installed tool.
+The lockfile uses the public npm registry. The CLI build also builds the
+editor; Node.js is not required to run an installed tool.
 Follow the source and test documentation conventions in [AGENTS.md](AGENTS.md).
 
 ## Secret scanning
@@ -62,7 +62,9 @@ node --test tests\package-version.test.mjs
 The tests start local processes and use disposable files and SQLite databases.
 Some process-containment and storage tests require Windows and are skipped on
 other platforms. Do not treat skipped tests as passed; report them in the pull
-request. Exercise behavior on the platforms affected by the change.
+request. Exercise behavior on the platforms affected by the change. GitHub
+Actions runs the build and tests on Windows, Linux, and macOS and checks for
+secrets in Git history and advisories in npm and NuGet dependencies.
 
 Root CLI commands live in `src\WorkflowCli\Commands`. A new command implements
 `ICliCommand` with a unique, case-sensitive name, usage text, help order, and

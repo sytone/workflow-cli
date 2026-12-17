@@ -16,12 +16,12 @@ or directory supplied by the maintainer:
 
 ```powershell
 dotnet --info
-dotnet tool install --global BotNexus.WorkflowCli --add-source 'C:\packages\workflow-cli'
+dotnet tool install --global BotNexus.WorkflowCli --source 'C:\packages\workflow-cli'
 workflow-cli --help
 ```
 
 If installed already, use `dotnet tool update --global BotNexus.WorkflowCli`
-with the same `--add-source` instead. For command-not-found errors, inspect
+with the same `--source` instead. For command-not-found errors, inspect
 `dotnet tool list --global` and the user's `.dotnet\tools` PATH entry. Open a new
 terminal after an approved PATH change. Node.js and Git are not needed to use
 the installed tool. PowerShell 7 `pwsh` is needed only for workflows using the
@@ -66,17 +66,14 @@ directory, not the installed skill directory.
 
 **Build from source only when needed**
 
-Obtain the actual repository URL from the maintainer; do not guess a public
-repository or assume it matches the package name. Replace the URL below before
-running these commands. Source builds require Node.js/npm in addition to .NET:
+Clone the public repository. Source builds require Node.js/npm in addition to .NET:
 
 ```powershell
-$repositoryUrl = 'MAINTAINER-SUPPLIED-REPOSITORY-URL'
-git clone $repositoryUrl workflow-cli
+git clone https://github.com/sytone/workflow-cli.git
 Set-Location .\workflow-cli
 npm ci --prefix react-flow-editor
 dotnet pack .\src\WorkflowCli -c Release -o .\artifacts
-dotnet tool install --global BotNexus.WorkflowCli --add-source .\artifacts
+dotnet tool install --global BotNexus.WorkflowCli --source .\artifacts
 ```
 
 Use `dotnet tool update` instead of install for an existing installation. Packing
