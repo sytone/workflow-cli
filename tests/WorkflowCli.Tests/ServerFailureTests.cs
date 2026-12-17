@@ -229,13 +229,14 @@ public sealed partial class ServerTests
         return processes;
     }
 
-    /// <summary>Bounds polling of process and filesystem observations without relying on fixed scheduling delays.</summary>
-    private static async Task Until(Func<bool> predicate, string failure)
+    /// <summary>Bounds polling without fixed scheduling delays and captures optional diagnostics on timeout.</summary>
+    private static async Task Until(Func<bool> predicate, string failure, Func<string>? diagnostics = null)
     {
         var deadline = Stopwatch.StartNew();
         while (!predicate())
         {
-            Assert.True(deadline.Elapsed < TimeSpan.FromSeconds(10), failure);
+            if (deadline.Elapsed >= TimeSpan.FromSeconds(10))
+                Assert.Fail(diagnostics is null ? failure : $"{failure}{Environment.NewLine}{diagnostics()}");
             await Task.Delay(50);
         }
     }

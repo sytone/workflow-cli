@@ -71,21 +71,20 @@ public sealed partial class ServerTests
                 using var failed = await server.Client.PostAsync(failDefinition ? "api/definitions" : "api/instances",
                     new StringContent(body.ToString(), Encoding.UTF8, "application/json"));
                 Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+                File.Delete(limit);
+                await Until(() => server.Diagnostics.Contains("SQLite Error 13:", StringComparison.Ordinal),
+                    "The failed management request did not report SQLITE_FULL.", () => server.Diagnostics);
                 var listed = JObject.Parse(await server.Client.GetStringAsync("api/instances"));
                 Assert.Equal(0, (int)listed["total"]!);
                 if (failDefinition)
-                    Assert.Empty(JArray.Parse(await server.Client.GetStringAsync("api/definitions")));
-                File.Delete(limit);
-                if (failDefinition)
                 {
+                    Assert.Empty(JArray.Parse(await server.Client.GetStringAsync("api/definitions")));
+                    Assert.Equal(0L, await SqliteScalar(directory, "SELECT COUNT(*) FROM CliDefinitions"));
                     definition.Remove("Description");
                     await Post(server.Client, "api/definitions", definition);
                 }
                 var started = await Post(server.Client, "api/instances", new { definitionId = "Storage", version = 1, data = new { payload } });
                 await WaitFor(server.Client, (string)started["id"]!, snapshot => (string?)snapshot["instance"]!["status"] == "Complete");
-                server.Process.Kill(entireProcessTree: false);
-                await server.Process.WaitForExitAsync();
-                Assert.Contains("SQLite Error 13", await server.Errors);
             }
             await using var recovered = await Server.Start(directory);
             Assert.Equal(1, (int)JObject.Parse(await recovered.Client.GetStringAsync("api/instances"))["total"]!);
