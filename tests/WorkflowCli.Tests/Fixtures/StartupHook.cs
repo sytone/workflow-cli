@@ -40,7 +40,11 @@ public static class StartupHook
             using var reader = new StreamReader(new FileStream(pageLimit, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
             var pages = int.Parse(reader.ReadToEnd(), CultureInfo.InvariantCulture);
             if (pages <= 0) throw new ArgumentOutOfRangeException(nameof(pages));
-            return Exec(connection, $"PRAGMA max_page_count={pages}", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            // This runs during sqlite3_open_v2, before the managed provider can handle lock contention.
+            var result = BusyTimeout(connection, 3000);
+            if (result != 0) return result;
+            try { return Exec(connection, $"PRAGMA max_page_count={pages}", IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); }
+            finally { BusyTimeout(connection, 0); }
         }
         catch (FileNotFoundException) when (!File.Exists(pageLimit))
         {
@@ -76,6 +80,10 @@ public static class StartupHook
     /// <summary>Executes genuine SQLite operations, including page-limit enforcement and an uncommitted transaction.</summary>
     [DllImport("e_sqlite3", EntryPoint = "sqlite3_exec", CallingConvention = CallingConvention.Cdecl)]
     private static extern int Exec(IntPtr connection, [MarshalAs(UnmanagedType.LPUTF8Str)] string sql, IntPtr callback, IntPtr argument, IntPtr error);
+
+    /// <summary>Lets quota setup wait briefly for SQLite's background writers without altering normal provider behavior.</summary>
+    [DllImport("e_sqlite3", EntryPoint = "sqlite3_busy_timeout", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int BusyTimeout(IntPtr connection, int milliseconds);
 
     /// <summary>Opens the already-created disposable database with read/write and serialized-connection flags.</summary>
     [DllImport("e_sqlite3", EntryPoint = "sqlite3_open_v2", CallingConvention = CallingConvention.Cdecl)]
