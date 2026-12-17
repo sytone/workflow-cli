@@ -1,2 +1,2 @@
-# Generated skill references must retain the bytes recorded in their ownership manifest.
+# Preserve generated reference bytes rather than applying checkout line-ending conversions.
 .github/skills/workflow-json/references/*.md -text whitespace=cr-at-eol

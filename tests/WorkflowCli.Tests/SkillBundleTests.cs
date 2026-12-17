@@ -81,6 +81,11 @@ public sealed class SkillBundleTests
         {
             var initial = await Export(directory);
             Assert.True(initial.ExitCode == 0, initial.Error);
+            var skill = Path.Combine(directory, "SKILL.md");
+            var original = await File.ReadAllTextAsync(skill);
+            var lf = original.Replace("\r\n", "\n", StringComparison.Ordinal);
+            var converted = original == lf ? lf.Replace("\n", "\r\n", StringComparison.Ordinal) : lf;
+            await File.WriteAllTextAsync(skill, converted);
             var files = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
             var timestamp = DateTime.UtcNow.AddDays(-1);
             foreach (var path in files) File.SetLastWriteTimeUtc(path, timestamp);
@@ -88,6 +93,7 @@ public sealed class SkillBundleTests
             var repeated = await Export(directory);
             Assert.True(repeated.ExitCode == 0, repeated.Error);
             foreach (var (path, time) in times) Assert.Equal(time, File.GetLastWriteTimeUtc(path));
+            Assert.Equal(converted, await File.ReadAllTextAsync(skill));
 
             var missing = Path.Combine(directory, "assets", "examples", "hello-data.json");
             File.Delete(missing);
@@ -140,9 +146,11 @@ public sealed class SkillBundleTests
         }
     }
 
-    /// <summary>Simulates an older exported JSON asset, then distinguishes a supported refresh from overwriting a user's changes.</summary>
-    [Fact]
-    public async Task RefreshUpdatesOwnedAssetsButRejectsUserEdits()
+    /// <summary>Refreshes an older asset across checkout line-ending conversions, but still rejects substantive edits.</summary>
+    [Theory]
+    [InlineData("\r\n", "\n")]
+    [InlineData("\n", "\r\n")]
+    public async Task RefreshUpdatesOwnedAssetsButRejectsUserEdits(string manifestLineEnding, string checkoutLineEnding)
     {
         var directory = Path.Combine(Path.GetTempPath(), $"workflow-skill-{Guid.NewGuid():N}");
         try
@@ -154,9 +162,10 @@ public sealed class SkillBundleTests
             var current = await File.ReadAllTextAsync(example);
             var manifestPath = Path.Combine(directory, ".workflow-cli-generated.json");
             var manifest = JObject.Parse(await File.ReadAllTextAsync(manifestPath));
-            const string older = """{"Id":"OlderExample"}""";
-            await File.WriteAllTextAsync(example, older);
-            manifest[relative] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(older)));
+            const string older = "{\n  \"Id\":\"OlderExample\"\n}\n";
+            await File.WriteAllTextAsync(example, older.Replace("\n", checkoutLineEnding, StringComparison.Ordinal));
+            manifest[relative] = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                older.Replace("\n", manifestLineEnding, StringComparison.Ordinal))));
             await File.WriteAllTextAsync(manifestPath, manifest.ToString());
             var refreshed = await Export(directory);
             Assert.True(refreshed.ExitCode == 0, refreshed.Error);
