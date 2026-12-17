@@ -217,9 +217,7 @@ public sealed partial class ServerTests
     /// <summary>Captures handles to the exact script processes after their atomic readiness marker is visible.</summary>
     private static async Task<Process[]> ActiveDescendants(string directory)
     {
-        var marker = Path.Combine(directory, "active.json");
-        await Until(() => File.Exists(marker), "The active script did not become ready.");
-        var identities = JObject.Parse(await File.ReadAllTextAsync(marker));
+        var identities = await ReadReadinessMarker(Path.Combine(directory, "active.json"));
         var processes = new[] { "parent", "child" }.Select(name => Process.GetProcessById((int)identities[name]!)).ToArray();
         foreach (var process in processes)
         {
@@ -227,6 +225,49 @@ public sealed partial class ServerTests
             Assert.False(process.HasExited);
         }
         return processes;
+    }
+
+    /// <summary>Waits for an atomic marker rename to become readable, not just visible, on Windows.</summary>
+    private static async Task<JObject> ReadReadinessMarker(string marker)
+    {
+        const int sharingViolation = unchecked((int)0x80070020);
+        JObject? identities = null;
+        await Until(() =>
+        {
+            try
+            {
+                identities = JObject.Parse(File.ReadAllText(marker));
+                return true;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (IOException error) when (error.HResult == sharingViolation) { return false; }
+        }, "The active script did not publish a readable readiness marker.");
+        return identities!;
+    }
+
+    /// <summary>Distinguishes an unreadable marker from a completed readiness signal without hiding malformed JSON.</summary>
+    [WindowsTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WaitsForReadableProcessMarker(bool validJson)
+    {
+        var directory = Directory.CreateTempSubdirectory("workflow-readiness-");
+        try
+        {
+            var marker = Path.Combine(directory.FullName, "active.json");
+            await File.WriteAllTextAsync(marker, validJson ? """{"parent":1,"child":2}""" : "invalid JSON");
+            Task<JObject> read;
+            using (File.Open(marker, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                read = ReadReadinessMarker(marker);
+                Assert.False(read.IsCompleted);
+            }
+            if (validJson)
+                Assert.Equal(2, (int)(await read)["child"]!);
+            else
+                await Assert.ThrowsAsync<JsonReaderException>(() => read);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     /// <summary>Bounds polling without fixed scheduling delays and captures optional diagnostics on timeout.</summary>
