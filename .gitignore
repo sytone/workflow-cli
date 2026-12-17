@@ -7,3 +7,4 @@ react-flow-editor/node_modules/
 react-flow-editor/dist/
 complex-workflow-output.txt
 .workflow-cli/
+debug.log
