@@ -3,14 +3,26 @@
 A local, single-run Workflow Core JSON runner for prototyping BotNexus workflows.
 It uses `WorkflowCore.DSL` and the real Workflow Core engine, not a separate
 workflow interpreter. Requires the .NET 10 SDK to build and the .NET 10 runtime
-to run. Building also requires Node.js and npm for the local visual editor.
+to run. Installing the tool requires a .NET SDK. Building also requires Node.js
+and npm for the local visual editor.
 
 ## Quick start
 
 **Only run trusted definitions and data.** Workflow CLI is not a sandbox.
 See [Trust and safety](#trust-and-safety) before running downloaded workflows.
 
-From this directory:
+Install the published tool from nuget.org, then run it:
+
+```powershell
+dotnet tool install --global BotNexus.WorkflowCli
+workflow-cli --help
+```
+
+Use `dotnet tool update --global BotNexus.WorkflowCli` to update, or
+`dotnet tool uninstall --global BotNexus.WorkflowCli` to uninstall. Ensure the
+.NET global tools directory is on PATH. The installed tool does not need Node.js.
+
+To run from a source checkout instead:
 
 ```powershell
 npm ci --prefix react-flow-editor
@@ -20,7 +32,7 @@ dotnet run --project src\WorkflowCli -- steps
 dotnet run --project src\WorkflowCli -- tui
 ```
 
-Or package and install the command as a .NET tool:
+Or build a package and install it from a local directory:
 
 ```powershell
 dotnet pack src\WorkflowCli -c Release -o artifacts
@@ -31,9 +43,25 @@ workflow-cli run examples\hello.json --data examples\hello-data.json
 Packing increments the project patch version, even if a later pack step fails.
 To install a newer package after the tool is already installed, use
 `dotnet tool update --global BotNexus.WorkflowCli --source .\artifacts`.
+For an air-gapped installation, transfer the `.nupkg` and create a
+`NuGet.local.config` with no configured feeds:
+
+```xml
+<configuration>
+  <packageSources><clear /></packageSources>
+</configuration>
+```
+
+Install (or update) using only the local directory:
+
+```powershell
+dotnet tool install --global BotNexus.WorkflowCli --configfile .\NuGet.local.config --add-source C:\packages\workflow-cli
+```
+
+`--source` alone does not disable other configured feeds. Building offline
+requires the .NET and npm dependencies to be available locally.
 
 To try a process step: `workflow-cli run examples\dotnet-version.json --allow-process`.
-Run `dotnet tool uninstall --global BotNexus.WorkflowCli` to uninstall.
 
 ## Commands and execution
 
@@ -347,20 +375,19 @@ agent configuration without the user's approval.
 
 **Install the .NET tool**
 
-Install the .NET 10 SDK (or a compatible SDK plus the .NET 10 runtime). Obtain
-`BotNexus.WorkflowCli` from the maintainer's approved package feed or a directory
-containing the supplied `.nupkg`. Publication on the public NuGet feed is not
-assumed. This example uses a local package directory; substitute the actual feed
-or directory supplied by the maintainer:
+Install the .NET 10 SDK (or a compatible SDK plus the .NET 10 runtime). Install
+`BotNexus.WorkflowCli` from nuget.org:
 
 ```powershell
 dotnet --info
-dotnet tool install --global BotNexus.WorkflowCli --source 'C:\packages\workflow-cli'
+dotnet tool install --global BotNexus.WorkflowCli
 workflow-cli --help
 ```
 
-If installed already, use `dotnet tool update --global BotNexus.WorkflowCli`
-with the same `--source` instead. For command-not-found errors, inspect
+If installed already, use `dotnet tool update --global BotNexus.WorkflowCli`.
+For restricted or offline environments, use an approved feed or a supplied
+local package and a NuGet configuration that disables other sources.
+For command-not-found errors, inspect
 `dotnet tool list --global` and the user's `.dotnet\tools` PATH entry. Open a new
 terminal after an approved PATH change. Node.js and Git are not needed to use
 the installed tool. PowerShell 7 `pwsh` is needed only for workflows using the

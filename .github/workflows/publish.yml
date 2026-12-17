@@ -1,0 +1,59 @@
+name: Publish NuGet tool
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+      npm_config_registry: https://registry.npmjs.org/
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify release tag
+        shell: bash
+        run: |
+          version=$(dotnet msbuild src/WorkflowCli/WorkflowCli.csproj -getProperty:Version)
+          if [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" != "v$version" || ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Select a v<version> tag matching the project version." >&2
+            exit 1
+          fi
+      - run: npm ci --no-audit
+        working-directory: react-flow-editor
+      - run: npm test
+        working-directory: react-flow-editor
+      - run: node --test tests/package-version.test.mjs
+      - name: Restore and audit transitive NuGet dependencies
+        run: dotnet restore tests/WorkflowCli.Tests/WorkflowCli.Tests.csproj -p:NuGetAuditMode=all -warnaserror
+      - run: dotnet test tests/WorkflowCli.Tests/WorkflowCli.Tests.csproj --no-restore
+      - name: Pack without changing the project version
+        run: dotnet pack src/WorkflowCli/WorkflowCli.csproj -c Release --no-restore -p:AutoIncrementPackageVersion=false -o artifacts
+      - name: Verify the packaged tool
+        shell: bash
+        run: |
+          config="$RUNNER_TEMP/workflow-nuget.config"
+          printf '%s\n' '<configuration><packageSources><clear /></packageSources></configuration>' > "$config"
+          dotnet tool install --tool-path "$RUNNER_TEMP/workflow-tools" BotNexus.WorkflowCli \
+            --configfile "$config" --add-source "$GITHUB_WORKSPACE/artifacts"
+          "$RUNNER_TEMP/workflow-tools/workflow-cli" --help
+      - name: Publish to nuget.org
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: dotnet nuget push artifacts/*.nupkg --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY"
