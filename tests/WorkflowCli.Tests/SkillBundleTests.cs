@@ -20,6 +20,54 @@ public sealed class SkillBundleTests
     private static string SourceRoot =>
         Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
 
+    /// <summary>Installs the same complete bundle as export and protects local edits on refresh.</summary>
+    [Fact]
+    public async Task InstallCopiesCompleteBundleAndPreservesEdits()
+    {
+        var root = Path.Combine(Path.GetTempPath(), $"workflow-skill-{Guid.NewGuid():N}");
+        var installed = Path.Combine(root, "agent skills", "workflow-json");
+        var exported = Path.Combine(root, "exported");
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var result = await WorkflowCommand.RunAsync(["skill", "install", installed], timeout.Token);
+            Assert.True(result.ExitCode == 0, result.Error);
+            Assert.Contains("Installed", result.Output);
+            var export = await Export(exported);
+            Assert.True(export.ExitCode == 0, export.Error);
+            var files = Directory.GetFiles(exported, "*", SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(exported, path)).Order(StringComparer.Ordinal).ToArray();
+            Assert.Equal(files, Directory.GetFiles(installed, "*", SearchOption.AllDirectories)
+                .Select(path => Path.GetRelativePath(installed, path)).Order(StringComparer.Ordinal).ToArray());
+            foreach (var file in files)
+                Assert.Equal(await File.ReadAllTextAsync(Path.Combine(exported, file)),
+                    await File.ReadAllTextAsync(Path.Combine(installed, file)));
+
+            var skill = Path.Combine(installed, "SKILL.md");
+            await File.WriteAllTextAsync(skill, "local changes");
+            var rejected = await WorkflowCommand.RunAsync(["skill", "install", installed], timeout.Token);
+            Assert.NotEqual(0, rejected.ExitCode);
+            Assert.Contains("Refusing to overwrite", rejected.Error);
+            Assert.Equal("local changes", await File.ReadAllTextAsync(skill));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>Requires an explicit destination and rejects extra installation arguments.</summary>
+    [Theory]
+    [InlineData("install")]
+    [InlineData("install", "destination", "extra")]
+    public async Task InstallRejectsInvalidArguments(params string[] args)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var result = await WorkflowCommand.RunAsync(["skill", .. args], timeout.Token);
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("skill <install|export> <directory>", result.Error);
+    }
+
     /// <summary>Checks every local link stays in the copied skill and every bundled example matches its canonical source.</summary>
     [Fact]
     public async Task ExportedSkillIsSelfContainedAndIncludesCanonicalExamples()
