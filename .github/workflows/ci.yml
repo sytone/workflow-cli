@@ -47,6 +47,15 @@ jobs:
       - name: Pack without changing the package version
         if: runner.os == 'Linux'
         run: dotnet pack src/WorkflowCli/WorkflowCli.csproj -c Release --no-restore -p:AutoIncrementPackageVersion=false -o artifacts
+      - name: Verify the packaged tool
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          config="$RUNNER_TEMP/workflow-nuget.config"
+          printf '%s\n' '<configuration><packageSources><clear /></packageSources></configuration>' > "$config"
+          dotnet tool install --tool-path "$RUNNER_TEMP/workflow-tools" BotNexus.WorkflowCli \
+            --configfile "$config" --add-source "$GITHUB_WORKSPACE/artifacts"
+          "$RUNNER_TEMP/workflow-tools/workflow-cli" --help
 
   secrets:
     name: Scan Git history for secrets

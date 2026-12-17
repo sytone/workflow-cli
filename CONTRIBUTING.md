@@ -112,6 +112,27 @@ and bundled license and notice files. Review
 change. Resolve the open attribution items in that file before publishing
 binaries. The editor build regenerates its notices from the npm lockfile.
 
+### Publishing to nuget.org
+
+After completing the package and attribution review above, create a NuGet
+Trusted Publishing policy at https://www.nuget.org/account/trustedpublishing
+for repository owner `sytone`, repository `workflow-cli`, workflow file
+`publish.yml`, and environment `release`. Configure the GitHub `release`
+environment and the Actions variable `NUGET_USER` with the NuGet profile
+username authorized to push `BotNexus.WorkflowCli` (not an API key or other
+secret). The workflow uses GitHub OIDC to obtain a short-lived publishing
+credential; no long-lived NuGet API key is required.
+
+Commit the intended stable version in `WorkflowCli.csproj`, then push a
+matching tag such as `v1.2.3`. The `Publish NuGet tool` workflow tests, packs
+without incrementing the version, installs the resulting package in an
+isolated tool directory, and pushes it to nuget.org. It only accepts a
+`v<version>` tag matching the project version. To retry a failed run, rerun it
+in Actions or manually dispatch the workflow against that tag. NuGet package
+versions cannot be overwritten; use a new version and tag for subsequent
+releases. Once published, verify installation with
+`dotnet tool install --global BotNexus.WorkflowCli`.
+
 ## Submit a pull request
 
 1. Review the diff, including generated files, and remove unrelated changes.

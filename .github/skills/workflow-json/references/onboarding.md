@@ -8,20 +8,19 @@ agent configuration without the user's approval.
 
 **Install the .NET tool**
 
-Install the .NET 10 SDK (or a compatible SDK plus the .NET 10 runtime). Obtain
-`BotNexus.WorkflowCli` from the maintainer's approved package feed or a directory
-containing the supplied `.nupkg`. Publication on the public NuGet feed is not
-assumed. This example uses a local package directory; substitute the actual feed
-or directory supplied by the maintainer:
+Install the .NET 10 SDK (or a compatible SDK plus the .NET 10 runtime). Install
+`BotNexus.WorkflowCli` from nuget.org:
 
 ```powershell
 dotnet --info
-dotnet tool install --global BotNexus.WorkflowCli --source 'C:\packages\workflow-cli'
+dotnet tool install --global BotNexus.WorkflowCli
 workflow-cli --help
 ```
 
-If installed already, use `dotnet tool update --global BotNexus.WorkflowCli`
-with the same `--source` instead. For command-not-found errors, inspect
+If installed already, use `dotnet tool update --global BotNexus.WorkflowCli`.
+For restricted or offline environments, use an approved feed or a supplied
+local package and a NuGet configuration that disables other sources.
+For command-not-found errors, inspect
 `dotnet tool list --global` and the user's `.dotnet\tools` PATH entry. Open a new
 terminal after an approved PATH change. Node.js and Git are not needed to use
 the installed tool. PowerShell 7 `pwsh` is needed only for workflows using the
