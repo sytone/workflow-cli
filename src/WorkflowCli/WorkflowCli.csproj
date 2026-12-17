@@ -26,7 +26,7 @@
     <PackageReference Include="WorkflowCore.DSL" Version="3.22.0" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.0" />
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
-    <None Include="..\..\LICENSE" Pack="true" PackagePath="\LICENSE" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
     <None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\THIRD-PARTY-NOTICES.txt" />
     <None Include="..\..\react-flow-editor\dist\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\EDITOR-THIRD-PARTY-NOTICES.txt" />
     <PackageReference Include="WorkflowCore.Persistence.Sqlite" Version="3.22.0" />
