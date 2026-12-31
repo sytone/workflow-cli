@@ -8,6 +8,8 @@ namespace WorkflowCli
     /// <summary>Provides the default string-keyed workflow state when a definition does not specify a data type.</summary>
     public sealed class WorkflowData : Dictionary<string, object?>
     {
+        /// <summary>The assembly-qualified name that definitions use to select this data type.</summary>
+        public const string TypeName = "WorkflowCli.WorkflowData, WorkflowCli";
     }
 
     /// <summary>Shares run-specific execution policy with steps resolved by dependency injection.</summary>
