@@ -38,9 +38,9 @@ Run `dotnet tool uninstall --global BotNexus.WorkflowCli` to uninstall.
 ## Commands and execution
 
 ```text
-workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--allow-process]
-workflow-cli validate <workflow.json>
-workflow-cli steps [--references <directory>]
+workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--allow-process] [--steps <manifest.json>]...
+workflow-cli validate <workflow.json> [--steps <manifest.json>]...
+workflow-cli steps [--references <directory>] [--steps <manifest.json>]...
 workflow-cli skill export <directory>
 workflow-cli tui [--timeout <seconds>] [--allow-process]
 workflow-cli editor [workflow.json] [--no-browser]
@@ -454,6 +454,60 @@ are lifetime management, not a sandbox, and do not control services, remote
 processes, or work delegated outside the descendant tree. Host-crash containment
 on Linux/macOS is not implemented; cancellation/timeout still attempts tree cleanup.
 HTTP request bodies are sent only when `Body` is nonempty.
+
+### Host-defined steps
+
+An application that embeds workflow-cli can publish steps it executes itself,
+so workflow JSON names the application's operations directly instead of
+encoding them as text for the host to interpret. The host writes a manifest and
+passes it with `--steps` (repeatable) to `run`, `validate` and `steps`:
+
+```json
+{
+  "namespace": "acme",
+  "steps": [
+    {
+      "name": "deploy",
+      "description": "Deploy a build to an environment.",
+      "guidance": "Idempotent per step Id; the host reconciles unknown outcomes.",
+      "inputs": {
+        "target": { "type": "string", "required": true, "description": "Environment name." },
+        "notes": { "type": ["string", "array"], "description": "Release notes." }
+      }
+    }
+  ]
+}
+```
+
+A workflow then uses `"StepType": "acme/deploy"` with literal JSON `Inputs`:
+
+```json
+{ "Id": "deploy-dev", "StepType": "acme/deploy", "Inputs": { "target": "dev", "notes": ["First line", "Second line"] } }
+```
+
+Input types are `string`, `number`, `integer`, `boolean`, `array` and
+`object`. `validate` rejects unknown inputs, missing required inputs, wrong
+types, `Outputs` on a host step, a missing `Id` and a step type no manifest
+defines. Inputs are data: the CLI does not evaluate them as expressions, so
+any placeholder syntax belongs to the host.
+
+**The CLI never performs a host step.** When a run reaches one, it appends
+`{ "id", "type", "inputs" }` to the reserved `hostSteps` array in the output
+data and continues. The host executes the requests after the run completes,
+in order, under its own credentials, idempotency and recovery rules. The
+step `Id` is the request's identity, so keep it stable across edits to
+in-flight work. Consequences:
+
+- Branch on data supplied to the run, not on a host step's result: the result
+  does not exist until the host runs it. Re-run the workflow with fresh data to
+  react to an outcome.
+- A host step reached more than once in a run (for example inside `Foreach`)
+  fails the run instead of duplicating an effect.
+- Parallel branches do not order their requests; keep ordered effects in one
+  branch with explicit `NextStepId` links.
+- Input data cannot contain `hostSteps`, and a host step requires the default
+  data dictionary. The draw.io, editor and server commands do not load
+  manifests yet.
 
 ### PowerShell and decision examples
 
