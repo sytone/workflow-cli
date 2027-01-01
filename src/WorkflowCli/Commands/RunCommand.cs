@@ -11,13 +11,14 @@ public sealed class RunCommand : ICliCommand
     /// <summary>Gets the case-sensitive verb used to start a workflow.</summary>
     public string Name => "run";
     /// <summary>Gets the supported arguments for generated root help.</summary>
-    public string Usage => "workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--allow-process]";
+    public string Usage => "workflow-cli run <workflow.json> [--data <data.json>] [--timeout <seconds>] [--allow-process] [--steps <manifest.json>]...";
     /// <summary>Places execution first because it is the CLI's primary operation.</summary>
     public int HelpOrder => 0;
 
     /// <summary>Validates options, runs the workflow, and reports its data or terminal failure status.</summary>
-    public async Task<int> ExecuteAsync(string[] args)
+    public async Task<int> ExecuteAsync(string[] arguments)
     {
+        var (catalog, args) = await WorkflowDefinitionLoader.ReadHostStepsAsync(arguments);
         if (args.Length < 1)
             throw new ArgumentException(Cli.Usage);
         string? dataFile = null;
@@ -44,15 +45,17 @@ public sealed class RunCommand : ICliCommand
             }
         }
 
-        var source = await WorkflowDefinitionLoader.ReadAsync(args[0]);
+        var (source, plan) = await WorkflowDefinitionLoader.ReadAsync(args[0], catalog);
         using var cancellation = new CancellationTokenSource();
-        using var provider = WorkflowDefinitionLoader.CreateProvider(allowProcess, cancellation.Token);
+        using var provider = WorkflowDefinitionLoader.CreateProvider(allowProcess, cancellation.Token, hostSteps: plan);
         var definition = WorkflowDefinitionLoader.Load(provider, source);
         var data = dataFile is null
             ? Activator.CreateInstance(definition.DataType)
             : JsonConvert.DeserializeObject(await File.ReadAllTextAsync(dataFile), definition.DataType);
         if (data is null)
             throw new ArgumentException("Workflow data must be a non-null JSON object.");
+        if (data is WorkflowData supplied && supplied.ContainsKey(HostStepPlan.OutputKey))
+            throw new ArgumentException($"Workflow data key '{HostStepPlan.OutputKey}' is reserved for host step requests.");
 
         cancellation.CancelAfter(TimeSpan.FromSeconds(timeout));
         ConsoleCancelEventHandler cancelHandler = (_, e) => { e.Cancel = true; cancellation.Cancel(); };

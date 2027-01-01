@@ -532,4 +532,87 @@ public sealed class CliTests
         }
         finally { File.Delete(path); }
     }
+
+    /// <summary>A manifest that defines one host step with required, alternative and object inputs.</summary>
+    private const string HostManifest = """
+        {"namespace":"acme","steps":[{"name":"deploy","description":"Deploy a build.","inputs":{
+          "target":{"type":"string","required":true,"description":"Environment."},
+          "notes":{"type":["string","array"]},"options":{"type":"object"}}}]}
+        """;
+
+    /// <summary>Writes a manifest and workflow, then runs the CLI with the manifest supplied through --steps.</summary>
+    private static async Task<(int ExitCode, string Output, string Error)> RunWithHostSteps(
+        string workflow, params string[] args)
+    {
+        var directory = Directory.CreateTempSubdirectory("workflow-cli-host-");
+        try
+        {
+            var manifest = Path.Combine(directory.FullName, "steps.json");
+            var definition = Path.Combine(directory.FullName, "workflow.json");
+            await File.WriteAllTextAsync(manifest, HostManifest);
+            await File.WriteAllTextAsync(definition, workflow);
+            return await Run([args[0], definition, .. args[1..], "--steps", manifest]);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    /// <summary>Host steps are recorded in execution order with their literal inputs and never executed by the CLI.</summary>
+    [Fact]
+    public async Task HostStepsAreRecordedInOrderWithLiteralInputs()
+    {
+        var result = await RunWithHostSteps("""
+            {"Id":"Host","Version":1,"Steps":[
+              {"Id":"Gate","StepType":"WorkflowCore.Primitives.If, WorkflowCore","Inputs":{"Condition":"true"},"Do":[[
+                {"Id":"dev","StepType":"acme/deploy","Inputs":{"target":"dev","notes":["{build}","two"],"options":{"StepType":"data"}},"NextStepId":"prod"},
+                {"Id":"prod","StepType":"acme/deploy","Inputs":{"target":"prod"}}]]}]}
+            """, "run");
+        Assert.True(result.ExitCode == 0, result.Error);
+        var requests = JObject.Parse(result.Output)["hostSteps"]!;
+        Assert.Equal(["dev", "prod"], requests.Select(request => (string)request["id"]!));
+        Assert.Equal("acme/deploy", (string)requests[0]!["type"]!);
+        Assert.True(JToken.DeepEquals(
+            JObject.Parse("""{"target":"dev","notes":["{build}","two"],"options":{"StepType":"data"}}"""),
+            requests[0]!["inputs"]));
+    }
+
+    /// <summary>Contract violations fail at load time so a host never receives an invalid request.</summary>
+    [Theory]
+    [InlineData("""{"target":"dev","extra":1}""", "has no input named 'extra'")]
+    [InlineData("""{"notes":"only"}""", "missing required inputs: target")]
+    [InlineData("""{"target":3}""", "must be string")]
+    public async Task HostStepInputsAreValidatedAgainstTheManifest(string inputs, string message)
+    {
+        var result = await RunWithHostSteps(
+            $$"""{"Id":"Host","Version":1,"Steps":[{"Id":"a","StepType":"acme/deploy","Inputs":{{inputs}}}]}""", "validate");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(message, result.Error);
+    }
+
+    /// <summary>A host step reached twice would duplicate an effect, so the run fails instead.</summary>
+    [Fact]
+    public async Task HostStepReachedTwiceFailsTheRun()
+    {
+        var result = await RunWithHostSteps("""
+            {"Id":"Host","Version":1,"Steps":[{"Id":"Each","StepType":"WorkflowCore.Primitives.Foreach, WorkflowCore",
+              "Inputs":{"Collection":"new[] {1, 2}","RunParallel":"false"},
+              "Do":[[{"Id":"deploy","StepType":"acme/deploy","Inputs":{"target":"dev"}}]]}]}
+            """, "run");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("reached more than once", result.Error);
+    }
+
+    /// <summary>Without the host's manifest, a namespaced step type is reported instead of guessed.</summary>
+    [Fact]
+    public async Task HostStepRequiresManifest()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"workflow-cli-test-{Guid.NewGuid():N}.json");
+        try
+        {
+            await File.WriteAllTextAsync(path, """{"Id":"Host","Version":1,"Steps":[{"Id":"a","StepType":"acme/deploy"}]}""");
+            var result = await Run("validate", path);
+            Assert.NotEqual(0, result.ExitCode);
+            Assert.Contains("Pass the host's manifest with --steps", result.Error);
+        }
+        finally { File.Delete(path); }
+    }
 }
