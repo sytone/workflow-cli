@@ -13,8 +13,14 @@ namespace WorkflowCli.Tests;
 /// <summary>Exercises the packaged CLI boundary so command parsing and workflow behavior remain compatible.</summary>
 public sealed class CliTests
 {
+    private static readonly IReadOnlyDictionary<string, string> NoEnvironment = new Dictionary<string, string>();
+
     /// <summary>Runs a CLI process with captured streams so tests can assert real exit and output behavior.</summary>
-    private static async Task<(int ExitCode, string Output, string Error)> Run(params string[] args)
+    private static Task<(int ExitCode, string Output, string Error)> Run(params string[] args) => RunWithEnvironment(NoEnvironment, args);
+
+    /// <summary>Runs a CLI process with extra environment variables, as a host passes per-run endpoints and tokens.</summary>
+    private static async Task<(int ExitCode, string Output, string Error)> RunWithEnvironment(
+        IReadOnlyDictionary<string, string> environment, params string[] args)
     {
         var start = new ProcessStartInfo("dotnet")
         {
@@ -22,6 +28,8 @@ public sealed class CliTests
             RedirectStandardError = true,
             UseShellExecute = false
         };
+        foreach (var (name, value) in environment)
+            start.Environment[name] = value;
         start.ArgumentList.Add(typeof(WorkflowData).Assembly.Location);
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
@@ -541,19 +549,145 @@ public sealed class CliTests
         """;
 
     /// <summary>Writes a manifest and workflow, then runs the CLI with the manifest supplied through --steps.</summary>
-    private static async Task<(int ExitCode, string Output, string Error)> RunWithHostSteps(
-        string workflow, params string[] args)
+    private static Task<(int ExitCode, string Output, string Error)> RunWithHostSteps(
+        string workflow, params string[] args) => RunWithManifest(HostManifest, NoEnvironment, workflow, args);
+
+    /// <summary>Runs a workflow against a specific manifest and environment.</summary>
+    private static async Task<(int ExitCode, string Output, string Error)> RunWithManifest(
+        string manifestText, IReadOnlyDictionary<string, string> environment, string workflow, params string[] args)
     {
         var directory = Directory.CreateTempSubdirectory("workflow-cli-host-");
         try
         {
             var manifest = Path.Combine(directory.FullName, "steps.json");
             var definition = Path.Combine(directory.FullName, "workflow.json");
-            await File.WriteAllTextAsync(manifest, HostManifest);
+            await File.WriteAllTextAsync(manifest, manifestText);
             await File.WriteAllTextAsync(definition, workflow);
-            return await Run([args[0], definition, .. args[1..], "--steps", manifest]);
+            return await RunWithEnvironment(environment, [args[0], definition, .. args[1..], "--steps", manifest]);
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    /// <summary>A manifest whose step the CLI invokes over HTTP, with the endpoint and token read from the environment.</summary>
+    private const string InvokedManifest = """
+        {"namespace":"acme","invoke":{"http":{"url":"{env:ACME_HOST_URL}","headers":{"Authorization":"Bearer {env:ACME_HOST_TOKEN}"},"timeoutSeconds":10}},
+         "steps":[{"name":"check","description":"Check a gate.","inputs":{"gate":{"type":"string","required":true}},
+           "outputs":{"status":{"type":"string","description":"Outcome."},"count":{"type":"integer"}}}]}
+        """;
+
+    /// <summary>
+    /// Serves host step calls on a loopback port: each request's headers and JSON body are captured and answered by
+    /// <paramref name="respond"/>, which returns the status code and response body.
+    /// </summary>
+    private static async Task<(int ExitCode, string Output, string Error, List<(string Headers, JObject Body)> Calls)> RunInvoked(
+        string workflow, Func<JObject, (int Status, string Body)> respond, IReadOnlyDictionary<string, string>? environment = null)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var calls = new List<(string Headers, JObject Body)>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var server = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await listener.AcceptTcpClientAsync(stop.Token); }
+                catch (OperationCanceledException) { return; }
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+                    var headers = new StringBuilder();
+                    var length = 0;
+                    string? line;
+                    while (!string.IsNullOrEmpty(line = await reader.ReadLineAsync(stop.Token)))
+                    {
+                        headers.AppendLine(line);
+                        if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                            length = int.Parse(line["Content-Length:".Length..].Trim());
+                    }
+                    var buffer = new char[length];
+                    var read = 0;
+                    while (read < length)
+                        read += await reader.ReadAsync(buffer.AsMemory(read, length - read), stop.Token);
+                    var body = JObject.Parse(new string(buffer));
+                    lock (calls)
+                        calls.Add((headers.ToString(), body));
+                    var (status, text) = respond(body);
+                    var bytes = Encoding.UTF8.GetBytes(text);
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                        $"HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n"), stop.Token);
+                    await stream.WriteAsync(bytes, stop.Token);
+                }
+            }
+        });
+        var env = new Dictionary<string, string>(environment ?? new Dictionary<string, string>())
+        {
+            ["ACME_HOST_URL"] = $"http://127.0.0.1:{port}/steps"
+        };
+        env.TryAdd("ACME_HOST_TOKEN", "secret-token");
+        var result = await RunWithManifest(InvokedManifest, env, workflow, "run");
+        stop.Cancel();
+        await server;
+        return (result.ExitCode, result.Output, result.Error, calls);
+    }
+
+    /// <summary>An invoked step's outputs are available to the rest of the run, so a decision can route on them.</summary>
+    [Fact]
+    public async Task InvokedHostStepOutputsDriveLaterDecisions()
+    {
+        var result = await RunInvoked("""
+            {"Id":"Host","Version":1,"Steps":[
+              {"Id":"gate","StepType":"acme/check","Inputs":{"gate":"{build}"},"NextStepId":"Route"},
+              {"Id":"Route","StepType":"WorkflowCore.Primitives.If, WorkflowCore","Inputs":{"Condition":"Convert.ToString(data[\"gate.status\"]) == \"open\" && Convert.ToInt32(data[\"gate.count\"]) == 2"},"Do":[[
+                {"Id":"Mark","StepType":"WorkflowCli.Steps.SetText, WorkflowCli","Inputs":{"Value":"\"shipped\""},"Outputs":{"result":"step.Result"}}]]}]}
+            """, body => (200, """{"outputs":{"status":"open","count":2}}"""));
+        Assert.True(result.ExitCode == 0, result.Error);
+        var call = Assert.Single(result.Calls);
+        Assert.Contains("Authorization: Bearer secret-token", call.Headers, StringComparison.OrdinalIgnoreCase);
+        Assert.True(JToken.DeepEquals(JObject.Parse("""{"id":"gate","type":"acme/check","inputs":{"gate":"{build}"}}"""), call.Body));
+        var data = JObject.Parse(result.Output);
+        Assert.Equal("open", (string?)data["gate.status"]);
+        Assert.Equal(2, (int?)data["gate.count"]);
+        Assert.Equal("shipped", (string?)data["result"]);
+        Assert.True((bool?)data["hostSteps"]![0]!["invoked"]);
+    }
+
+    /// <summary>Host failures, undeclared or mistyped outputs and a missing environment variable fail the run.</summary>
+    [Theory]
+    [InlineData(500, """{"error":"boom"}""", "HTTP 500")]
+    [InlineData(200, """{"outputs":{"other":1}}""", "undeclared output 'other'")]
+    [InlineData(200, """{"outputs":{"count":"two"}}""", "must be integer")]
+    public async Task InvokedHostStepFailuresFailTheRun(int status, string response, string message)
+    {
+        var result = await RunInvoked(
+            """{"Id":"Host","Version":1,"Steps":[{"Id":"gate","StepType":"acme/check","Inputs":{"gate":"a"}}]}""",
+            _ => (status, response));
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(message, result.Error);
+    }
+
+    /// <summary>A missing endpoint variable fails before any call instead of posting to a partial URL.</summary>
+    [Fact]
+    public async Task InvokedHostStepNeedsItsEnvironment()
+    {
+        var result = await RunWithManifest(InvokedManifest, NoEnvironment,
+            """{"Id":"Host","Version":1,"Steps":[{"Id":"gate","StepType":"acme/check","Inputs":{"gate":"a"}}]}""", "run");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("needs environment variable ACME_HOST_URL", result.Error);
+    }
+
+    /// <summary>Malformed invoke blocks and outputs without an invoke block are rejected when the manifest loads.</summary>
+    [Theory]
+    [InlineData("""{"namespace":"acme","invoke":{"process":{}},"steps":[]}""", "exactly one 'http' object")]
+    [InlineData("""{"namespace":"acme","invoke":{"http":{"url":"x","timeoutSeconds":0}},"steps":[]}""", "from 1 through 3600")]
+    [InlineData("""{"namespace":"acme","steps":[{"name":"a","description":"d","outputs":{"s":{"type":"string"}}}]}""", "needs an invoke block")]
+    public async Task InvokeBlocksAreValidated(string manifest, string message)
+    {
+        var result = await RunWithManifest(manifest, NoEnvironment, """{"Id":"Host","Version":1,"Steps":[]}""", "validate");
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains(message, result.Error);
     }
 
     /// <summary>Host steps are recorded in execution order with their literal inputs and never executed by the CLI.</summary>
