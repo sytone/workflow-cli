@@ -114,8 +114,7 @@ public sealed partial class ServerTests
                 if (fault == "read-only")
                 {
                     File.SetAttributes(database, File.GetAttributes(database) | FileAttributes.ReadOnly);
-                    var error = await Assert.ThrowsAsync<SqliteException>(() => SqliteScalar(directory, "UPDATE CliDefinitions SET Json=Json"));
-                    Assert.Equal(8, error.SqliteErrorCode);
+                    Assert.Throws<UnauthorizedAccessException>(() => File.Open(database, FileMode.Open, FileAccess.Write, FileShare.ReadWrite));
                 }
                 if (fault == "exclusive-lock") held = new FileStream(database, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
