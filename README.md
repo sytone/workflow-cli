@@ -487,27 +487,77 @@ A workflow then uses `"StepType": "acme/deploy"` with literal JSON `Inputs`:
 
 Input types are `string`, `number`, `integer`, `boolean`, `array` and
 `object`. `validate` rejects unknown inputs, missing required inputs, wrong
-types, `Outputs` on a host step, a missing `Id` and a step type no manifest
-defines. Inputs are data: the CLI does not evaluate them as expressions, so
+types, `Outputs` on a host step, a missing `Id`, a malformed `invoke` block and
+a step type no manifest defines. Inputs are data: the CLI does not evaluate them as expressions, so
 any placeholder syntax belongs to the host.
 
-**The CLI never performs a host step.** When a run reaches one, it appends
-`{ "id", "type", "inputs" }` to the reserved `hostSteps` array in the output
-data and continues. The host executes the requests after the run completes,
-in order, under its own credentials, idempotency and recovery rules. The
-step `Id` is the request's identity, so keep it stable across edits to
-in-flight work. Consequences:
+#### Invoked steps
 
-- Branch on data supplied to the run, not on a host step's result: the result
-  does not exist until the host runs it. Re-run the workflow with fresh data to
-  react to an outcome.
+A step with an `invoke` block, on the manifest (shared by every step) or on
+one step, is called synchronously when the run reaches it. Its declared
+`outputs` are written to the workflow data as `<step Id>.<output>`, so later
+steps and conditions can route on the host's answer:
+
+```json
+{
+  "namespace": "acme",
+  "invoke": {
+    "http": {
+      "url": "{env:ACME_HOST_URL}",
+      "headers": { "Authorization": "Bearer {env:ACME_HOST_TOKEN}" },
+      "timeoutSeconds": 120
+    }
+  },
+  "steps": [
+    {
+      "name": "check",
+      "description": "Check a release gate.",
+      "inputs": { "gate": { "type": "string", "required": true } },
+      "outputs": { "status": { "type": "string", "description": "open or closed." } }
+    }
+  ]
+}
+```
+
+```json
+{ "Id": "gate", "StepType": "acme/check", "Inputs": { "gate": "release" }, "NextStepId": "Route" },
+{ "Id": "Route", "StepType": "WorkflowCore.Primitives.If, WorkflowCore",
+  "Inputs": { "Condition": "Convert.ToString(data[\"gate.status\"]) == \"open\"" }, "Do": [[ ... ]] }
+```
+
+The CLI POSTs `{ "id", "type", "inputs" }` as JSON to the URL and expects a
+2xx response of `{ "outputs": { ... } }`. Declared outputs the host omits are
+`null`. A non-2xx status, a timeout, an undeclared output or a value of the
+wrong type fails the step and the run. `{env:NAME}` in the URL or a header
+value is read from the CLI's environment when the call is made, so a host can
+pass a per-run endpoint and token without writing them to a file; a missing
+variable fails the step before any call. Only `http` is supported.
+
+Unlike `HttpRequest`, the endpoint, headers and request shape come from the
+host's manifest, not the workflow: an author chooses the step and its typed
+inputs, and the host can bind each call to its own run, journal and
+credentials.
+
+#### Recorded steps
+
+A step without `invoke` is never performed by the CLI. When a run reaches
+one, it appends `{ "id", "type", "inputs" }` to the reserved `hostSteps`
+array in the output data and continues. The host executes the requests after
+the run completes, in order, under its own credentials, idempotency and
+recovery rules. Invoked steps are also listed there with `"invoked": true`.
+
+For both kinds, the step `Id` is the request's identity, so keep it stable
+across edits to in-flight work, and:
+
+- Branch on a recorded step's result only in a later run: it does not exist
+  until the host runs it. Use an invoked step to branch in the same run.
 - A host step reached more than once in a run (for example inside `Foreach`)
   fails the run instead of duplicating an effect.
 - Parallel branches do not order their requests; keep ordered effects in one
   branch with explicit `NextStepId` links.
 - Input data cannot contain `hostSteps`, and a host step requires the default
-  data dictionary. The draw.io, editor and server commands do not load
-  manifests yet.
+  data dictionary. `Outputs` mappings are rejected on host steps. The draw.io,
+  editor and server commands do not load manifests yet.
 
 ### PowerShell and decision examples
 

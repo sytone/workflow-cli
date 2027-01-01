@@ -26,9 +26,11 @@ public sealed class StepsCommand : ICliCommand
             Console.WriteLine($"{step.Type.Name}: {step.Metadata.Description}");
         foreach (var step in catalog.Steps)
         {
-            Console.WriteLine($"{step.Type} (host): {step.Description}");
+            Console.WriteLine($"{step.Type} (host, {(step.Invoke is null ? "recorded" : "invoked")}): {step.Description}");
             foreach (var (name, input) in step.Inputs.OrderBy(input => input.Key, StringComparer.Ordinal))
                 Console.WriteLine($"  {name} ({string.Join("|", input.Types)}{(input.Required ? ", required" : "")}): {input.Description}");
+            foreach (var (name, output) in step.Outputs.OrderBy(output => output.Key, StringComparer.Ordinal))
+                Console.WriteLine($"  -> <Id>.{name} ({string.Join("|", output.Types)}): {output.Description}");
         }
         return 0;
     }
